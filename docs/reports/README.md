@@ -9,6 +9,7 @@ are written to be decided on, not applied.
 | Report | Question it answers |
 |---|---|
 | [merchant-consolidation.md](merchant-consolidation.md) | Can we drop the Expo merchant app for one web build + Capacitor? What breaks? Can we keep the store listings? |
+| [offer-use-cases.md](offer-use-cases.md) | Every situation an offer or coupon comes into play, what happens today, and what should happen. **The decision document — read before building.** |
 | [coupons-and-offers.md](coupons-and-offers.md) | How should coupons and offers differ? What is broken? Who pays for a discount? |
 | [earnings-and-payouts.md](earnings-and-payouts.md) | What should merchants and riders be able to see about their money, and what is wrong today? |
 | [server-driven-campaigns.md](server-driven-campaigns.md) | Can we run a Christmas sale from the admin panel without an app release? |

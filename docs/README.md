@@ -31,6 +31,7 @@ Awaiting decisions, except the numeric-size bug, which is fixed. Index: [reports
 | | |
 |---|---|
 | [reports/merchant-consolidation.md](reports/merchant-consolidation.md) | one merchant app via Capacitor/PWA; store identity and signing |
+| [reports/offer-use-cases.md](reports/offer-use-cases.md) | offers and coupons: every case, and what should happen (decision document) |
 | [reports/coupons-and-offers.md](reports/coupons-and-offers.md) | coupon vs offer, 25 bugs, best-offer selection, discount attribution |
 | [reports/earnings-and-payouts.md](reports/earnings-and-payouts.md) | merchant and rider earnings visibility and filters |
 | [reports/server-driven-campaigns.md](reports/server-driven-campaigns.md) | campaigns from the admin panel without a release |
