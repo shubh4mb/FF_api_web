@@ -48,6 +48,7 @@ them has been acted on, except the numeric-size bug, which is fixed.
 | Report | Subject |
 |---|---|
 | [merchant-consolidation.md](../reports/merchant-consolidation.md) | Collapsing the two merchant apps into one Capacitor/PWA build; store identity and signing |
+| [offer-use-cases.md](../reports/offer-use-cases.md) | **Offers and coupons: every case, what happens today, what should happen — the decision document** |
 | [coupons-and-offers.md](../reports/coupons-and-offers.md) | Coupon vs offer semantics, 25 bugs, best-offer selection, discount attribution |
 | [earnings-and-payouts.md](../reports/earnings-and-payouts.md) | Merchant and rider earnings visibility, filters, the IST/UTC bug |
 | [server-driven-campaigns.md](../reports/server-driven-campaigns.md) | Changing app sections and themes from the admin panel without a release |
@@ -178,6 +179,6 @@ is hardcoded in `calculateFinalBilling.js` *and* in the rider order controller w
 | Customer app change | `FlashFitsv2/AGENTS.md`, `DESIGN.md` |
 | Rider app change | `FlashFits-Delivery-App/AGENTS.md`, `DESIGN.md` |
 | Merchant change | `MerchantModule/AGENTS.md` — **and** [merchant-consolidation.md](../reports/merchant-consolidation.md) before adding anything |
-| Money, offers, settlement | [coupons-and-offers.md](../reports/coupons-and-offers.md) + the Money section above |
+| Money, offers, settlement | [offer-use-cases.md](../reports/offer-use-cases.md) first, then [coupons-and-offers.md](../reports/coupons-and-offers.md) + the Money section above |
 | Writing tests | [TESTING.md](TESTING.md) |
 | Finishing a feature | [VERIFY.md](VERIFY.md) |
