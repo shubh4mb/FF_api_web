@@ -310,6 +310,55 @@ direction.
 
 ---
 
+### Case 16 — Who may grant which delivery benefit, and who pays for it ⭐
+
+> **The rule:** FlashFits admins pick among **free delivery**, **free waiting** and **free return**
+> individually. Merchants get **one switch** that means all three.
+
+This does **not** conflict with Case 9. Case 9 is about whether a merchant can *suppress* other offers;
+this is about what a merchant can *grant*. Together they are the cleaner pair — a merchant gets a simple
+switch and no veto. But it conflicts with two other things.
+
+**16.1 🔴 The admin's granularity does not exist in the engine today.**
+[`offerEngine.js:323`](../../Backend/src/services/offerEngine.js#L323):
+
+```js
+const allowFreeReturn  = Boolean((offer.freeReturn  || offer.freeDelivery || offer.type === 'FREE_DELIVERY') && !isMerchantCourier);
+const allowFreeWaiting = Boolean( offer.freeWaiting || offer.freeDelivery || offer.type === 'FREE_DELIVERY');
+```
+
+`freeDelivery` forces free return **and** free waiting — **for admin offers too**. An admin who wants "free
+delivery, but we still charge for waiting" cannot express it: the checkboxes exist on the form and the
+engine overrides them. The same expansion runs again on the final result
+(`freeReturn: winningOffers.some(o => o.freeReturn || o.freeDelivery)`).
+
+**The bundling the merchants want is currently hardcoded for everyone.** Making the rule real means the
+expansion becomes **merchant-only**: a merchant's single switch expands to all three at the point the offer
+is saved, and the engine then reads the three flags literally for everybody.
+
+**16.2 🟠 With one delivery slot, the merchant ends up funding nearly all of them.**
+
+If the slot is won on value, a merchant's bundle (delivery + return + waiting) out-values an admin's partial
+benefit almost every time. So during a *FlashFits* delivery campaign, the merchant still pays. Settlement
+already leans this way — [`orderSettlement.js:127`](../../Backend/src/helperFns/orderSettlement.js#L127)
+picks the funder as `merchant || admin`, unconditionally preferring the merchant:
+
+```js
+const freeDeliveryOffer = freeDeliveryOffers.find(o => o.scope === "merchant")
+                       || freeDeliveryOffers.find(o => o.scope === "admin");
+```
+
+**Recommendation:** the delivery slot is **not** won on value. **An admin delivery benefit takes the slot
+whenever one is live, and FlashFits funds it.** A merchant's bundle applies only when FlashFits is not
+running one. Otherwise your own campaigns quietly bill your merchants, which is the same principle as
+"a FlashFits discount never comes out of the merchant's share".
+
+**16.3 The trade the merchants are accepting.** One switch means a merchant cannot say "free delivery but
+still charge waiting". If a customer keeps the rider waiting 20 minutes, the merchant absorbs it. That is
+the cost of the simplification and it is worth telling merchants on the form, not discovering in a payout.
+
+---
+
 ## What I would build, in order
 
 Assuming the recommendations above:
@@ -340,3 +389,18 @@ scheduled together.
 | Q4 | May a merchant mark an offer **exclusive**? | 9 | No — remove both checkboxes |
 | Q5 | Does `priority` decide within a **10% band**, or get dropped? | 14 | Keep it, 10% band, admin form only |
 | Q6 | If a Try & Buy customer keeps too little to qualify, does the offer **fall away**? | 8 | Yes, and tell them at the door before they choose |
+| Q7 | Does an **admin** delivery benefit take the slot over a merchant's, regardless of value? | 16 | Yes — otherwise FlashFits campaigns are funded by merchants |
+
+### Where each case stands
+
+| Case | Status |
+|---|---|
+| Delivery granularity — admin picks, merchant bundles (16) | **Decided.** Engine does not implement it yet (16.1) |
+| 60% ceiling in `appConfig` | **Decided** |
+| One money-off at a time, best shown, customer may swap | **Decided** |
+| Coupon competes rather than adds (4) | Leaning yes, **not final** |
+| Try & Buy keeps re-test the offer (8) | Agreed in principle, **awaiting confirmation** |
+| Everything else (Q1–Q7) | **Open** |
+
+> This table and Q1–Q7 are the **only** live question list. `coupons-and-offers.md` §9.7 holds an older
+> set, D1–D6, which is superseded and marked as such.

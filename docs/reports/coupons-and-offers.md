@@ -1027,19 +1027,24 @@ Whether that is allowed is a business decision, not an engineering one — §9.7
 Related, from §5: `benefitType: 'PRODUCT'` is in the enum, is set by the admin form for `COLLECTION` offers,
 and **no branch in the engine reads it**. It behaves exactly like `CART`.
 
-### 9.7 The decisions I need before building
+### 9.7 The decisions — superseded
 
-| # | Decision | Why it blocks | My recommendation |
-|---|---|---|---|
-| **D1** | Do stacked percentage offers apply **sequentially** (50% then 40% of the remainder = 70%) or **additively** (90%)? | Changes every stacked total | **Sequential.** It is what "50% off" means, and it makes the order of application matter in a way we control |
-| **D2** | Is there a **maximum total discount** per order — a percentage of subtotal, a rupee cap, or none? | A hard floor under D1 | A cap, as `appConfig.maxOrderDiscountPercent`, default **60%**. Config, not code |
-| **D3** | Should `priority` **decide** which offer wins when values are close, or be dropped? | Determines whether admins get strategic control | Keep it, make it the **tiebreaker only** (within a tolerance), and put it in both forms. Never let it beat a materially better customer price |
-| **D4** | May a **merchant** mark an offer exclusive / non-stackable, suppressing admin campaigns? | Business policy | **No.** Remove both checkboxes from the merchant form; a merchant offer is always stackable with admin offers. Admin keeps the controls |
-| **D5** | When a customer **picks a different offer**, does it replace *everything*, or only the discount of the same kind? | Defines the §6 override | Replace **only the same kind**. Automatic delivery benefits and the other-scope offer stay. Show "you could save ₹X more" when their pick is worse |
-| **D6** | Can a customer use a **coupon and an auto offer together**, or does a coupon replace the auto discount? | Decides whether B keeps stacking | Keep B's behaviour: coupon + one other-scope auto offer + delivery. It is the most generous reading and it already works |
+> **The live question list is [offer-use-cases.md](offer-use-cases.md) Q1–Q6.** D1–D6 below were written
+> before the partners decided that **only one discount applies at a time**, which dissolved or answered half
+> of them. They are kept only so the reasoning is traceable. **Do not answer D1–D6.**
 
-Once D1–D6 are answered, §1's rule can be written as a **single ordered pipeline** that all three paths run,
-which is also what removes the three-way disagreement in §9.1.
+| # | Original question | Status (2026-11-22) |
+|---|---|---|
+| D1 | Sequential or additive percentage stacking? | **Moot.** Only one money-off offer applies, so nothing compounds |
+| D2 | A maximum total discount? | **Decided: yes, 60% of subtotal, in `appConfig`** so it changes without a release |
+| D3 | Should `priority` decide or be dropped? | **Open** → use-cases Q5. Proposal: decides only within a 10% value band, admin form only |
+| D4 | May a merchant be exclusive? | **Open** → use-cases Q4 / Case 9. Proposal: no, remove both checkboxes |
+| D5 | What does a customer's manual pick replace? | **Open** → use-cases Case 3. Proposal: only the money-off offer; delivery benefits survive |
+| D6 | Coupon + auto offer together? | **Open** → use-cases Q3 / Case 4. Under one-at-a-time a coupon now *competes* rather than adds |
+
+Also decided since: **a delivery benefit sits in its own slot**, separate from the money-off offer
+(use-cases Case 6), and **admins choose among free delivery / return / waiting individually while merchants
+get one switch meaning all three** (use-cases Case 16).
 
 ### 9.8 Where this sits against §2
 
