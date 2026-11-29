@@ -1,24 +1,35 @@
-import WarehouseOrder from '../../models/warehouseOrder.model.js';
+import Order from '../../models/order.model.js';
+import CourierOrder from '../../models/courierOrder.model.js';
 import Merchant from '../../models/merchant.model.js';
-import ProductFlat from '../../models/productFlat.model.js';
 import Warehouse from '../../models/warehouse.model.js';
-import WeeklyPayout from '../../models/weeklyPayout.model.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { getIO } from '../../config/socket.js';
+import { emitOrderUpdate } from '../../sockets/order.socket.js';
 import { emitWarehouseOrderUpdate } from '../../sockets/warehouseOrder.socket.js';
 import { enqueueOrder } from '../../helperFns/orderFns.js';
 import { inferZone } from '../../utils/zoneInfer.js';
-import { creditWallet } from '../../helperFns/walletHelper.js';
 import { notifyOrderEvent } from '../../helperFns/notificationHelper.js';
 import { cancelAndCleanupOrder } from '../../helperFns/orderCancellationHelper.js';
-import { getCurrentWeekBounds } from '../../helperFns/weeklyPayoutHelper.js';
+import { settleOrder } from '../../helperFns/orderSettlement.js';
+import { getDayStartIST } from '../../helperFns/weeklyPayoutHelper.js';
 import mongoose from 'mongoose';
+
+const findAdminWarehouseOrder = async (orderId, session = null) => {
+  const applySession = (q) => (session ? q.session(session) : q);
+  let order = await applySession(Order.findById(orderId));
+  if (order) return { order, isCourier: false };
+
+  order = await applySession(CourierOrder.findById(orderId));
+  if (order) return { order, isCourier: true };
+
+  return { order: null, isCourier: false };
+};
 
 /**
  * GET /admin/warehouse/orders
- * List all warehouse orders with filters
+ * List all warehouse-fulfilled orders with filters
  */
 export const getAllWarehouseOrders = asyncHandler(async (req, res) => {
   const {
@@ -30,25 +41,55 @@ export const getAllWarehouseOrders = asyncHandler(async (req, res) => {
     limit = 20,
   } = req.query;
 
-  const filter = {};
-  if (warehouseId) filter.warehouseId = warehouseId;
-  if (fulfillmentType) filter.fulfillmentType = fulfillmentType;
-  if (orderStatus) filter.orderStatus = orderStatus;
-  if (settlementStatus) filter.settlementStatus = settlementStatus;
+  const baseFilter = { fulfillmentSource: 'warehouse' };
+  if (warehouseId) baseFilter.warehouseId = warehouseId;
+  if (orderStatus) {
+    baseFilter.orderStatus = orderStatus;
+  } else {
+    baseFilter.orderStatus = { $ne: 'pending' };
+  }
+  if (settlementStatus) baseFilter.settlementStatus = settlementStatus;
 
   const skip = (Number(page) - 1) * Number(limit);
+  const includeTB = !fulfillmentType || fulfillmentType === 'try_and_buy';
+  const includeCourier = !fulfillmentType || fulfillmentType === 'courier';
 
-  const [orders, total] = await Promise.all([
-    WarehouseOrder.find(filter)
-      .populate('userId', 'name phone')
-      .populate('warehouseId', 'name code')
-      .populate('sourceMerchantId', 'shopName')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(Number(limit))
-      .lean(),
-    WarehouseOrder.countDocuments(filter),
+  const [tbOrders, courierOrders] = await Promise.all([
+    includeTB
+      ? Order.find(baseFilter)
+          .populate('userId', 'name phone phoneNumber')
+          .populate('warehouseId', 'name code')
+          .populate('merchantId', 'shopName')
+          .populate('involvedMerchantIds', 'shopName')
+          .sort({ createdAt: -1 })
+          .lean()
+      : [],
+    includeCourier
+      ? CourierOrder.find(baseFilter)
+          .populate('userId', 'name phone phoneNumber')
+          .populate('warehouseId', 'name code')
+          .populate('merchantId', 'shopName')
+          .populate('involvedMerchantIds', 'shopName')
+          .sort({ createdAt: -1 })
+          .lean()
+      : [],
   ]);
+
+  const merged = [
+    ...tbOrders.map((o) => ({
+      ...o,
+      fulfillmentType: 'try_and_buy',
+      sourceMerchantId: o.merchantId || o.sourceMerchantId,
+    })),
+    ...courierOrders.map((o) => ({
+      ...o,
+      fulfillmentType: 'courier',
+      sourceMerchantId: o.merchantId || o.sourceMerchantId,
+    })),
+  ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+  const total = merged.length;
+  const orders = merged.slice(skip, skip + Number(limit));
 
   return res
     .status(200)
@@ -60,12 +101,30 @@ export const getAllWarehouseOrders = asyncHandler(async (req, res) => {
  * Get full detail of a single warehouse order
  */
 export const getWarehouseOrderById = asyncHandler(async (req, res) => {
-  const order = await WarehouseOrder.findById(req.params.orderId)
-    .populate('userId', 'name phone email')
+  const { orderId } = req.params;
+  let order = await Order.findById(orderId)
+    .populate('userId', 'name phone phoneNumber email')
     .populate('warehouseId', 'name code address')
-    .populate('sourceMerchantId', 'shopName phoneNumber email')
+    .populate('merchantId', 'shopName phoneNumber email')
+    .populate('involvedMerchantIds', 'shopName phoneNumber')
     .populate('deliveryRiderId', 'name phone')
     .lean();
+
+  if (order) {
+    order.fulfillmentType = 'try_and_buy';
+    order.sourceMerchantId = order.merchantId;
+  } else {
+    order = await CourierOrder.findById(orderId)
+      .populate('userId', 'name phone phoneNumber email')
+      .populate('warehouseId', 'name code address')
+      .populate('merchantId', 'shopName phoneNumber email')
+      .populate('involvedMerchantIds', 'shopName phoneNumber')
+      .lean();
+    if (order) {
+      order.fulfillmentType = 'courier';
+      order.sourceMerchantId = order.merchantId;
+    }
+  }
 
   if (!order) throw new ApiError(404, 'Warehouse order not found');
 
@@ -78,27 +137,28 @@ export const getWarehouseOrderById = asyncHandler(async (req, res) => {
  */
 export const adminAcceptWarehouseOrder = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
-  const order = await WarehouseOrder.findById(orderId);
+  const { order, isCourier } = await findAdminWarehouseOrder(orderId);
   if (!order) throw new ApiError(404, 'Warehouse order not found');
 
   if (order.orderStatus !== 'placed') {
     throw new ApiError(400, `Cannot accept order in status: ${order.orderStatus}`);
   }
 
-  order.orderStatus = order.fulfillmentType === 'courier' ? 'confirmed' : 'accepted';
+  order.orderStatus = isCourier ? 'confirmed' : 'accepted';
   order.customerDeliveryStatus = 'accepted';
 
   // Queue for rider assignment if Try & Buy
-  if (order.fulfillmentType === 'try_and_buy') {
+  if (!isCourier) {
     const pickupCoords = order.pickupLocation?.coordinates;
     const deliveryCoords = order.deliveryLocation?.coordinates;
 
     if (pickupCoords && deliveryCoords) {
       const zoneId = await inferZone(pickupCoords[1], pickupCoords[0]);
+      const merchantOrWh = order.merchantId || order.sourceMerchantId || order.warehouseId;
 
       const queueResult = await enqueueOrder({
         orderId: order._id.toString(),
-        merchantId: (order.sourceMerchantId || order.warehouseId).toString(),
+        merchantId: merchantOrWh.toString(),
         zoneId,
         pickupLat: pickupCoords[1],
         pickupLng: pickupCoords[0],
@@ -109,6 +169,7 @@ export const adminAcceptWarehouseOrder = asyncHandler(async (req, res) => {
 
       if (queueResult?.success) {
         order.deliveryRiderStatus = 'queued';
+        if (order.queuedZone !== undefined) order.queuedZone = queueResult.zoneId;
       }
     }
   }
@@ -117,7 +178,10 @@ export const adminAcceptWarehouseOrder = asyncHandler(async (req, res) => {
 
   try {
     const io = getIO();
-    await emitWarehouseOrderUpdate(io, order.warehouseId, order._id.toString(), order);
+    emitOrderUpdate(io, order._id.toString(), order);
+    if (order.warehouseId) {
+      await emitWarehouseOrderUpdate(io, order.warehouseId, order._id.toString(), order);
+    }
   } catch (socketErr) {
     console.error('Socket emit error in adminAcceptWarehouseOrder:', socketErr);
   }
@@ -173,7 +237,7 @@ export const adminRejectWarehouseOrder = asyncHandler(async (req, res) => {
  */
 export const adminPackWarehouseOrder = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
-  const order = await WarehouseOrder.findById(orderId);
+  const { order } = await findAdminWarehouseOrder(orderId);
   if (!order) throw new ApiError(404, 'Warehouse order not found');
 
   order.orderStatus = 'packed';
@@ -183,7 +247,10 @@ export const adminPackWarehouseOrder = asyncHandler(async (req, res) => {
 
   try {
     const io = getIO();
-    await emitWarehouseOrderUpdate(io, order.warehouseId, order._id.toString(), order);
+    emitOrderUpdate(io, order._id.toString(), order);
+    if (order.warehouseId) {
+      await emitWarehouseOrderUpdate(io, order.warehouseId, order._id.toString(), order);
+    }
   } catch (socketErr) {
     console.error('Socket emit error in adminPackWarehouseOrder:', socketErr);
   }
@@ -221,7 +288,7 @@ export const updateWarehouseOrderStatus = asyncHandler(async (req, res) => {
     throw new ApiError(400, `Invalid orderStatus. Must be one of: ${validStatuses.join(', ')}`);
   }
 
-  const order = await WarehouseOrder.findById(req.params.orderId);
+  const { order, isCourier } = await findAdminWarehouseOrder(req.params.orderId);
   if (!order) throw new ApiError(404, 'Warehouse order not found');
 
   const prevStatus = order.orderStatus;
@@ -231,14 +298,15 @@ export const updateWarehouseOrderStatus = asyncHandler(async (req, res) => {
   // Lifecycle side effects
   if (orderStatus === 'accepted' && prevStatus === 'placed') {
     order.customerDeliveryStatus = 'accepted';
-    if (order.fulfillmentType === 'try_and_buy') {
+    if (!isCourier) {
       const pickupCoords = order.pickupLocation?.coordinates;
       const deliveryCoords = order.deliveryLocation?.coordinates;
       if (pickupCoords && deliveryCoords) {
         const zoneId = await inferZone(pickupCoords[1], pickupCoords[0]);
+        const merchantOrWh = order.merchantId || order.sourceMerchantId || order.warehouseId;
         const queueResult = await enqueueOrder({
           orderId: order._id.toString(),
-          merchantId: (order.sourceMerchantId || order.warehouseId).toString(),
+          merchantId: merchantOrWh.toString(),
           zoneId,
           pickupLat: pickupCoords[1],
           pickupLng: pickupCoords[0],
@@ -248,6 +316,7 @@ export const updateWarehouseOrderStatus = asyncHandler(async (req, res) => {
         });
         if (queueResult?.success) {
           order.deliveryRiderStatus = 'queued';
+          if (order.queuedZone !== undefined) order.queuedZone = queueResult.zoneId;
         }
       }
     }
@@ -270,23 +339,32 @@ export const updateWarehouseOrderStatus = asyncHandler(async (req, res) => {
       .status(200)
       .json(new ApiResponse(200, { order: result.order, refundAmount: result.refundAmount }, 'Order status updated and resources cleaned up'));
   }
+
+  await order.save();
+
+  try {
+    const io = getIO();
+    emitOrderUpdate(io, order._id.toString(), order);
+    if (order.warehouseId) {
+      await emitWarehouseOrderUpdate(io, order.warehouseId, order._id.toString(), order);
+    }
+  } catch (socketErr) {
+    console.error('Socket emit error in updateWarehouseOrderStatus:', socketErr);
+  }
+
+  return res.status(200).json(new ApiResponse(200, { order }, 'Order status updated'));
 });
 
 /**
  * POST /admin/warehouse/orders/:orderId/settle
- * Settle a warehouse order — calculates and records merchant payout.
- * 
- * Commission chain:
- *   1. warehouseProduct.commissionRate (if set)
- *   2. warehouse.commissionRate (if set)
- *   3. appConfig.defaultWarehouseCommissionRate (fallback)
+ * Settle a warehouse order via unified orderSettlement helper (supports multi-brand Option A).
  */
 export const settleWarehouseOrder = asyncHandler(async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
-    const order = await WarehouseOrder.findById(req.params.orderId).session(session);
+    const { order } = await findAdminWarehouseOrder(req.params.orderId, session);
     if (!order) throw new ApiError(404, 'Warehouse order not found');
 
     if (order.settlementStatus === 'settled') {
@@ -297,54 +375,7 @@ export const settleWarehouseOrder = asyncHandler(async (req, res) => {
       throw new ApiError(400, 'Order must be completed/delivered before settlement');
     }
 
-    const acceptedItems = (order.items || []).filter(
-      item => item.tryStatus === 'accepted' || item.tryStatus === 'keep' || item.tryStatus === 'not-triable'
-    );
-    const actualSales = (order.finalBilling?.baseAmount !== undefined && order.finalBilling?.baseAmount !== null)
-      ? order.finalBilling.baseAmount
-      : acceptedItems.reduce((sum, item) => sum + (item.price * (item.quantity || 1)), 0);
-
-    const commissionRate = order.commissionRate || 0;
-    const commissionAmount = (actualSales * commissionRate) / 100;
-    const merchantPayoutAmount = Math.max(0, actualSales - commissionAmount);
-
-    // ── Record in merchant's WeeklyPayout ──
-    const now = new Date();
-    const { weekStart, weekEnd } = getCurrentWeekBounds(now);
-
-    await WeeklyPayout.findOneAndUpdate(
-      {
-        ownerType: 'merchant',
-        ownerId: order.sourceMerchantId,
-        weekStart,
-      },
-      {
-        $setOnInsert: { ownerType: 'merchant', ownerId: order.sourceMerchantId, weekStart, weekEnd },
-        $inc: { totalEarnings: merchantPayoutAmount, netPayout: merchantPayoutAmount, completedOrders: 1 },
-        $push: {
-          orders: {
-            orderId: order._id,
-            amount: merchantPayoutAmount,
-            type: 'credit',
-            description: `Warehouse sale (${order.warehouseDetails?.name || 'warehouse'}) — commission ${commissionRate}% deducted (₹${actualSales} purchased)`,
-            settledAt: now,
-          },
-        },
-      },
-      { upsert: true, session }
-    );
-
-    // ── Update merchant earnings ──
-    await Merchant.findByIdAndUpdate(
-      order.sourceMerchantId,
-      { $inc: { 'earnings.pendingBalance': merchantPayoutAmount } },
-      { session }
-    );
-
-    // ── Mark order as settled ──
-    order.settlementStatus = 'settled';
-    await order.save({ session });
-
+    const result = await settleOrder(order, session);
     await session.commitTransaction();
     session.endSession();
 
@@ -353,7 +384,7 @@ export const settleWarehouseOrder = asyncHandler(async (req, res) => {
       .json(
         new ApiResponse(
           200,
-          { order, merchantPayout: merchantPayoutAmount },
+          { order, merchantPayout: result?.merchantPayout ?? order.merchantPayout ?? 0 },
           'Warehouse order settled and merchant payout recorded'
         )
       );
@@ -371,31 +402,62 @@ export const settleWarehouseOrder = asyncHandler(async (req, res) => {
 export const getWarehouseOrderStats = asyncHandler(async (req, res) => {
   const { warehouseId, from, to } = req.query;
 
-  const matchStage = {};
+  const matchStage = { fulfillmentSource: 'warehouse', orderStatus: { $ne: 'pending' } };
   if (warehouseId) matchStage.warehouseId = new mongoose.Types.ObjectId(warehouseId);
   if (from || to) {
     matchStage.createdAt = {};
-    if (from) matchStage.createdAt.$gte = new Date(from);
-    if (to) matchStage.createdAt.$lte = new Date(to);
+    if (from) matchStage.createdAt.$gte = getDayStartIST(new Date(from));
+    if (to) {
+      const end = getDayStartIST(new Date(to));
+      end.setTime(end.getTime() + 24 * 60 * 60 * 1000 - 1);
+      matchStage.createdAt.$lte = end;
+    }
   }
 
-  const stats = await WarehouseOrder.aggregate([
-    { $match: matchStage },
-    {
-      $group: {
-        _id: null,
-        totalOrders: { $sum: 1 },
-        totalRevenue: { $sum: '$totalAmount' },
-        totalCommission: { $sum: '$commissionAmount' },
-        totalMerchantPayout: { $sum: '$merchantPayout' },
-        pendingSettlements: {
-          $sum: { $cond: [{ $eq: ['$settlementStatus', 'unsettled'] }, 1, 0] },
+  const [tbStats, courierStats] = await Promise.all([
+    Order.aggregate([
+      { $match: matchStage },
+      {
+        $group: {
+          _id: null,
+          totalOrders: { $sum: 1 },
+          totalRevenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+          totalCommission: { $sum: { $ifNull: ['$commissionAmount', 0] } },
+          totalMerchantPayout: { $sum: { $ifNull: ['$merchantPayout', 0] } },
+          pendingSettlements: {
+            $sum: { $cond: [{ $eq: ['$settlementStatus', 'unsettled'] }, 1, 0] },
+          },
         },
       },
-    },
+    ]),
+    CourierOrder.aggregate([
+      { $match: matchStage },
+      {
+        $group: {
+          _id: null,
+          totalOrders: { $sum: 1 },
+          totalRevenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+          totalCommission: { $sum: { $ifNull: ['$commissionAmount', 0] } },
+          totalMerchantPayout: { $sum: { $ifNull: ['$merchantPayout', 0] } },
+          pendingSettlements: {
+            $sum: { $cond: [{ $eq: ['$settlementStatus', 'unsettled'] }, 1, 0] },
+          },
+        },
+      },
+    ]),
   ]);
+
+  const a = tbStats[0] || {};
+  const b = courierStats[0] || {};
+  const stats = {
+    totalOrders: (a.totalOrders || 0) + (b.totalOrders || 0),
+    totalRevenue: (a.totalRevenue || 0) + (b.totalRevenue || 0),
+    totalCommission: (a.totalCommission || 0) + (b.totalCommission || 0),
+    totalMerchantPayout: (a.totalMerchantPayout || 0) + (b.totalMerchantPayout || 0),
+    pendingSettlements: (a.pendingSettlements || 0) + (b.pendingSettlements || 0),
+  };
 
   return res
     .status(200)
-    .json(new ApiResponse(200, { stats: stats[0] || {} }, 'Warehouse order stats'));
+    .json(new ApiResponse(200, { stats }, 'Warehouse order stats'));
 });

@@ -2,7 +2,6 @@
 import { redis, inMemoryIndex } from "../config/redisConfig.js";
 import { getIO } from "../config/socket.js";
 import Order from "../models/order.model.js";
-import WarehouseOrder from "../models/warehouseOrder.model.js";
 import { startRiderTimeout } from "./riderTimeoutHelper.js";
 import { notifyOrderEvent } from "./notificationHelper.js";
 import { getRoadDistance } from "./orsHelper.js";
@@ -137,28 +136,12 @@ async function assignNearestRider(zoneId = 'global', pickupLocation, orderId, or
 
       // Emits unchanged—your socketId/merchant rooms work as-is
       // Inside assignNearestRider — after successful assignment
-      // Fetch the FULL order from Order or WarehouseOrder collection
-      let fullOrder = await Order.findById(orderId)
+      // Fetch the FULL order from Order collection
+      const fullOrder = await Order.findById(orderId)
         .populate('merchantId', 'shopName address')
+        .populate('warehouseId', 'name code address')
         .populate('userId', 'name phoneNumber')
         .lean();
-
-      if (!fullOrder) {
-        fullOrder = await WarehouseOrder.findById(orderId)
-          .populate('warehouseId', 'name address')
-          .populate('sourceMerchantId', 'shopName')
-          .populate('userId', 'name phoneNumber')
-          .lean();
-
-        if (fullOrder) {
-          // Normalize merchantId so rider app displays the warehouse as pickup spot
-          fullOrder.merchantId = {
-            _id: fullOrder.warehouseId?._id || fullOrder.warehouseId,
-            shopName: fullOrder.warehouseDetails?.name || fullOrder.warehouseId?.name || "Warehouse Hub",
-            address: fullOrder.warehouseId?.address || fullOrder.pickupLocation,
-          };
-        }
-      }
       console.log(fullOrder, orderId, "fullOrder");
 
       if (fullOrder) {
@@ -226,6 +209,15 @@ async function assignNearestRider(zoneId = 'global', pickupLocation, orderId, or
           fullOrder.warehouseId?.name ||
           "Merchant Store";
 
+        const shopPhone =
+          fullOrder.warehouseId?.manager?.phone ||
+          fullOrder.warehouseId?.phone ||
+          fullOrder.merchantId?.pickupContactNumber ||
+          fullOrder.merchantId?.storeMobileNumber ||
+          fullOrder.merchantId?.phoneNumber ||
+          fullOrder.merchantId?.managerPhoneNumber ||
+          null;
+
         // This matches EXACTLY what your frontend expects
         const riderPayload = {
           _id: fullOrder._id,
@@ -235,6 +227,7 @@ async function assignNearestRider(zoneId = 'global', pickupLocation, orderId, or
           pickupLocation: fullOrder.pickupLocation,
           deliveryLocation: fullOrder.deliveryLocation,
           shopName,
+          shopPhone,
           pickupAddress: formattedPickupAddress,
           customerAddress: formattedCustomerAddress,
           deliveryAddress: formattedCustomerAddress,

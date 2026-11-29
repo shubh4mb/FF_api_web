@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 const OrderSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   merchantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Merchant' },
+  // Brand merchants whose items are included in this order (supports multi-brand warehouse carts)
+  involvedMerchantIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Merchant' }],
   merchantDetails: {
     name: {
       type: String,
@@ -11,6 +13,17 @@ const OrderSchema = new mongoose.Schema({
       type: String,
       default: null
     },
+  },
+  // Operational fulfillment source ('merchant' = store pickup, 'warehouse' = FlashFits hub pickup)
+  fulfillmentSource: {
+    type: String,
+    enum: ['merchant', 'warehouse'],
+    default: 'merchant',
+  },
+  warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
+  warehouseDetails: {
+    name: { type: String, default: null },
+    code: { type: String, default: null },
   },
 
   deliveryRiderId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryRider', default: null },
@@ -27,7 +40,9 @@ const OrderSchema = new mongoose.Schema({
   items: [
     {
       productId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductFlat' },
+      warehouseProductId: { type: mongoose.Schema.Types.Mixed, default: null },
       variantId: { type: mongoose.Schema.Types.ObjectId },
+      merchantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Merchant', default: null },
       name: String,
       quantity: Number,
       price: Number,
@@ -164,6 +179,7 @@ const OrderSchema = new mongoose.Schema({
       minCartValue: { type: Number, default: 0 },
       minOrderValue: { type: Number, default: 0 },
     },
+    merchantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Merchant', default: null },
     merchantName: { type: String, default: null },
   }],
   deliveryLocation: {
@@ -313,13 +329,28 @@ const OrderSchema = new mongoose.Schema({
   unavailableItemsCount: {
     type: Number,
     default: 0
-  }
+  },
+
+  // ── Per-brand payout snapshot (multi-brand warehouse orders) ──
+  merchantSettlements: [
+    {
+      merchantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Merchant' },
+      salesAmount: { type: Number, default: 0 },
+      commissionRate: { type: Number, default: 0 },
+      commissionAmount: { type: Number, default: 0 },
+      merchantDiscount: { type: Number, default: 0 },
+      merchantPayout: { type: Number, default: 0 },
+    }
+  ]
 
 }, { timestamps: true });
 
 // ── Performance Indexes ──
 OrderSchema.index({ userId: 1, createdAt: -1 });              // Customer: "My Orders"
 OrderSchema.index({ merchantId: 1, orderStatus: 1 });         // Merchant dashboard
+OrderSchema.index({ involvedMerchantIds: 1, createdAt: -1 }); // Multi-brand warehouse visibility
+OrderSchema.index({ warehouseId: 1, orderStatus: 1, createdAt: -1 }); // Warehouse operator dashboard
+OrderSchema.index({ merchantId: 1, fulfillmentSource: 1, createdAt: -1 });
 OrderSchema.index({ deliveryRiderId: 1, orderStatus: 1 });    // Rider active order
 OrderSchema.index({ orderStatus: 1, createdAt: -1 });         // Admin / queue
 

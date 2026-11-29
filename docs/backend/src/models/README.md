@@ -1,6 +1,6 @@
 # Backend/src/models/
 
-43 Mongoose models. Naming: `<entity>.model.js`, singular; model name `PascalCase`; collection pluralised by
+42 Mongoose models. Naming: `<entity>.model.js`, singular; model name `PascalCase`; collection pluralised by
 Mongoose.
 
 Conventions: dates end `At`, booleans start `is`/`has`/`requires`, money is **integer rupees**, status
@@ -12,7 +12,7 @@ strings are `snake_case`, domain enums are `SCREAMING_SNAKE`.
 |---|---|
 | **Identity** | `user`, `merchant`, `deliveryRider`, `admin`, `partner`, `otp`, `blacklist` |
 | **Catalogue** | `productFlat`, `category`, `brand`, `attribute`, `collection`, `banner`, `title_banners` |
-| **Ordering** | `order`, `courierOrder`, `warehouseOrder`, `pendingOrders`, `cart`, `courierCart`, `zipCoverOrder` |
+| **Ordering** | `order`, `courierOrder`, `pendingOrders`, `cart`, `courierCart`, `zipCoverOrder` |
 | **Fulfilment** | `zone`, `hub`, `warehouse`, `onlineSession`, `returnIssue` |
 | **Money** | `transaction`, `wallet`, `dailyPayout`, `weeklyPayout`, `financeEntry`, `riderIncentive` |
 | **Promotions** | `offer`, `offerUsage` |
@@ -34,9 +34,16 @@ merchant), the promo marquee (`promoAnnouncements`), and per-app force-update ve
 Known bug: `merchantAppVersion.storeUrlIos` points at `com.flashfits.merchant`, not the merchant app's actual
 bundle ID. `merchantAppVersion.storeUrl` defaults to a GitHub APK URL.
 
-### `order` / `courierOrder` / `warehouseOrder` — three separate models
+### `order` / `courierOrder` — unified fulfillment (legacy `warehouseOrder` removed)
 
-Not variants. Code handling all three uses a `refPath` discriminator (`orderModel`). `order` is the Try & Buy
+Try & Buy warehouse orders write directly into **`order`** (and courier warehouse orders into
+**`courierOrder`**) with `fulfillmentSource: 'warehouse'`, `warehouseId`, `warehouseDetails`,
+`merchantId` (primary brand owner), `involvedMerchantIds` (all brands in multi-brand warehouse carts),
+and `items[].merchantId` + `items[].warehouseProductId`. `orderSettlement.js` groups payout credits per
+`items[].merchantId` and records `merchantSettlements[]` when multiple brands share one warehouse order.
+
+Code handling `Order` and `CourierOrder` uses a `refPath` discriminator (`orderModel`), populated from
+`order.constructor?.modelName`. `order` is the Try & Buy
 model and carries `items[].tryStatus`, `trialPhaseStart`/`End`, `appliedOffers[]`, `finalBilling{}`,
 `deliveryFeeRecovery{}`, and the OTPs.
 

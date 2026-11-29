@@ -14,6 +14,11 @@ Request handlers, grouped by caller role. A controller translates HTTP ↔ domai
 
 ## Gotchas
 
+- **`userControllers/warehouseOrder.controllers.js` writes to unified `Order` & `CourierOrder`** with
+  `fulfillmentSource: 'warehouse'`, keeping brand ownership (`merchantId`, `involvedMerchantIds`,
+  `items[].merchantId`) separate from fulfillment (`warehouseId`). Brand merchants get read-only
+  visibility (`canOperate: false`), while `merchantController/order.controllers.js` blocks them (`403`)
+  from accepting, rejecting, packing, or marking OOS on warehouse-fulfilled orders.
 - **`userControllers/order.controllers.js` contains the kept-items offer recalculation three times**
   (≈ lines 1140, 1462, 1969) — ~90 lines each, nearly identical. It is domain logic that belongs in
   `helperFns/`, and the fourth place that needs it (`deliveryRiderController/orderController.js`) does not
@@ -29,5 +34,6 @@ Request handlers, grouped by caller role. A controller translates HTTP ↔ domai
 - **`adminControllers/notification.controllers.js` broadcasts synchronously inside the request**, loading
   every user into memory. It will time out past a few thousand recipients.
   [reports/push-broadcast.md](../../../reports/push-broadcast.md).
+- `deliveryRiderController/orderController.js` owns the rider order lifecycle (including `uploadReturnPhotos` extracted from `deliveryRider.routes.js`), with terminal-state guards, OTP stripping via `helperFns/riderOrderFlowHelper.js`, and idempotent trial-end/cash-collection recovery.
 - Identity comes from `req.userId` / `req.merchantId` / `req.riderId` / `req.adminId`, set by middleware.
   **Never read it from `req.body` or `req.query`.**

@@ -49,9 +49,8 @@ export async function recordTransaction(params, session = null) {
     recipientId: params.recipientId || null,
     recipientDetails: params.recipientDetails || {},
     orderId: params.orderId || null,
-    orderModel: params.orderModel || (params.courierOrderId ? "CourierOrder" : (params.warehouseOrderId ? "WarehouseOrder" : "Order")),
+    orderModel: params.orderModel || (params.courierOrderId ? "CourierOrder" : "Order"),
     courierOrderId: params.courierOrderId || (params.orderModel === "CourierOrder" ? params.orderId : null),
-    warehouseOrderId: params.warehouseOrderId || (params.orderModel === "WarehouseOrder" ? params.orderId : null),
     weeklyPayoutId: params.weeklyPayoutId || null,
     split: params.split || {
       grossAmount: Number(params.split?.grossAmount || 0),

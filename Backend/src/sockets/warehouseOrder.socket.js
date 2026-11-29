@@ -57,21 +57,27 @@ export const notifyWarehouse = async (io, warehouseId, orderData) => {
   io.to(room).emit("newWarehouseOrder", orderData);
   console.log(`📩 [Socket] Emitted newOrder & newWarehouseOrder to room ${room}`);
 
-  // Also notify the merchant room (consignment merchant or source merchant)
-  const mId = orderData?.sourceMerchantId || orderData?.merchantId;
-  if (mId) {
-    const mRoom = `merchant:${String(mId)}`;
-    io.to(mRoom).emit("newOrder", orderData);
-    io.to(mRoom).emit("newWarehouseOrder", orderData);
-    console.log(`📩 [Socket] Also emitted order to merchant room ${mRoom}`);
+  // Also notify the brand merchant room(s) with informational event (not actionable store newOrder alarm)
+  const merchantRoomIds = new Set();
+  const primaryMid = orderData?.sourceMerchantId || orderData?.merchantId;
+  if (primaryMid) merchantRoomIds.add(String(primaryMid?._id || primaryMid));
+  for (const invId of orderData?.involvedMerchantIds || []) {
+    if (invId) merchantRoomIds.add(String(invId?._id || invId));
+  }
 
-    // Send push notification to merchant
+  for (const mIdStr of merchantRoomIds) {
+    const mRoom = `merchant:${mIdStr}`;
+    io.to(mRoom).emit("newWarehouseSale", orderData);
+    io.to(mRoom).emit("orderUpdate", orderData);
+    console.log(`📩 [Socket] Also emitted informational warehouse sale to merchant room ${mRoom}`);
+
+    // Send informational push notification to brand merchant
     try {
       const orderId = orderData?._id ? String(orderData._id) : "";
       const shortId = orderId ? orderId.slice(-6).toUpperCase() : "";
-      const title = "New Order Received! 🛍️";
-      const body = `Warehouse order #${shortId} has been placed.`;
-      sendPushNotifications(null, null, title, body, { orderId: orderData._id }, String(mId)).catch(err => {
+      const title = "New Warehouse Order! 🏬";
+      const body = `Order #${shortId} placed for your stock at ${orderData?.warehouseDetails?.name || "Warehouse"}.`;
+      sendPushNotifications(null, null, title, body, { orderId: orderData._id, fulfillmentSource: "warehouse" }, mIdStr).catch(err => {
         console.error("Error sending push notification to merchant for warehouse order:", err);
       });
     } catch (pushErr) {

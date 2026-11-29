@@ -1,6 +1,6 @@
+import mongoose from "mongoose";
 import Order from "../../models/order.model.js";
 import ProductFlat from "../../models/productFlat.model.js";
-import WarehouseOrder from "../../models/warehouseOrder.model.js";
 import { emitOrderUpdate } from "../../sockets/order.socket.js";
 import { emitWarehouseOrderUpdate } from "../../sockets/warehouseOrder.socket.js";
 import { getIO } from "../../config/socket.js";
@@ -13,6 +13,12 @@ import { notifyOrderEvent } from "../../helperFns/notificationHelper.js";
 import { inferZone } from "../../utils/zoneInfer.js";
 import { storageService } from "../../services/storage.service.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
+import {
+  isWarehouseFulfilledOrder,
+  checkMerchantOrderAccess,
+  buildPlacedOrdersFilter,
+  enrichOrderForMerchantView,
+} from "../../helperFns/orderAccessHelper.js";
 
 const generateOTP = () => Math.floor(1000 + Math.random() * 9000);
 
@@ -74,18 +80,15 @@ export const saveProductDetails = async (req, res) => {
 export const getPlacedOrder = async (req, res) => {
   try {
     const merchant = await Merchant.findById(req.merchantId).select('accountType warehouseId');
-    if (merchant?.accountType === 'warehouse' && merchant.warehouseId) {
-      const orders = await WarehouseOrder.find({ warehouseId: merchant.warehouseId, orderStatus: "placed" })
-        .select('orderStatus items totalAmount deliveryRiderStatus createdAt deliveryLocation userId fulfillmentType')
-        .sort({ createdAt: -1 })
-        .lean();
-      return res.status(200).json({ orders });
-    }
+    const filter = buildPlacedOrdersFilter(merchant, req.merchantId);
 
-    const orders = await Order.find({ merchantId: req.merchantId, orderStatus: "placed" })
-      .select('orderStatus items totalAmount deliveryRiderStatus createdAt deliveryLocation userId')
-      .sort({ createdAt: -1 })
-      .lean();
+    const query = Order.find(filter)
+      .select('orderStatus items totalAmount deliveryRiderStatus createdAt deliveryLocation userId fulfillmentSource warehouseId warehouseDetails merchantId involvedMerchantIds')
+      .sort({ createdAt: -1 });
+    if (merchant?.accountType === 'warehouse' && merchant.warehouseId) {
+      query.populate('merchantId', 'shopName');
+    }
+    const orders = await query.lean();
     return res.status(200).json({ orders });
   } catch (err) {
     console.error("getPlacedOrder error:", err);
@@ -105,26 +108,17 @@ export const orderRequestForMerchant = async (req, res) => {
     const merchant = await Merchant.findById(req.merchantId);
     if (!merchant) return res.status(404).json({ message: "Merchant not found" });
 
-    let order = await Order.findById(orderId).populate('merchantId', 'shopName address');
-    let isWarehouseOrder = false;
+    const order = await Order.findById(orderId)
+      .populate('merchantId', 'shopName address')
+      .populate('warehouseId', 'name code address');
 
-    if (!order && merchant.accountType === 'warehouse') {
-      order = await WarehouseOrder.findById(orderId);
-      if (order) isWarehouseOrder = true;
+    const access = checkMerchantOrderAccess(order, merchant);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.error });
     }
-
-    if (!order) return res.status(404).json({ message: "Order not found" });
-
-    // Authorization check
-    if (isWarehouseOrder) {
-      if (order.warehouseId.toString() !== merchant.warehouseId.toString()) {
-        return res.status(403).json({ message: "Forbidden: You do not own this order" });
-      }
-    } else {
-      if (order.merchantId._id.toString() !== req.merchantId.toString()) {
-        return res.status(403).json({ message: "Forbidden: You do not own this order" });
-      }
-    }
+    const isWarehouseOrder = access.isWarehouseOrder;
+    const orderWhId = order.warehouseId?._id?.toString() || order.warehouseId?.toString();
+    const orderMId = order.merchantId?._id?.toString() || order.merchantId?.toString();
 
     if (status === "accept" || status === "ACCEPTED") {
       if (['cancelled', 'rejected'].includes(order.orderStatus) || order.customerDeliveryStatus === 'cancelled') {
@@ -134,10 +128,10 @@ export const orderRequestForMerchant = async (req, res) => {
         return res.status(400).json({ message: `Cannot accept order in '${order.orderStatus}' state` });
       }
 
-      order.orderStatus = (isWarehouseOrder && order.fulfillmentType === 'courier') ? 'confirmed' : 'accepted';
+      order.orderStatus = 'accepted';
       order.customerDeliveryStatus = "accepted";
 
-      if (!isWarehouseOrder || order.fulfillmentType === 'try_and_buy') {
+      if (true) {
         // Validate that order has required coordinates
         if (!order.pickupLocation?.coordinates?.length || !order.deliveryLocation?.coordinates?.length) {
           return res.status(400).json({ message: "Order missing pickup or delivery coordinates" });
@@ -156,10 +150,11 @@ export const orderRequestForMerchant = async (req, res) => {
         };
 
         const zoneId = await inferZone(pickupLocation.lat, pickupLocation.lng);
+        const queueMerchantId = orderMId || order.sourceMerchantId?.toString() || merchant._id.toString();
 
         queueResult = await enqueueOrder({
           orderId: order._id.toString(),
-          merchantId: (isWarehouseOrder ? (order.sourceMerchantId || merchant._id) : order.merchantId).toString(),
+          merchantId: queueMerchantId,
           zoneId,
           pickupLat: pickupLocation.lat,
           pickupLng: pickupLocation.lng,
@@ -182,14 +177,15 @@ export const orderRequestForMerchant = async (req, res) => {
         orderStatus: order.orderStatus,
         deliveryRiderStatus: order.deliveryRiderStatus,
         queuedZone: queueResult?.zoneId,
-        merchantId: order.merchantId || merchant._id,
-        warehouseId: order.warehouseId,
+        merchantId: order.merchantId?._id || order.merchantId || merchant._id,
+        warehouseId: order.warehouseId?._id || order.warehouseId || null,
+        fulfillmentSource: isWarehouseOrder ? 'warehouse' : 'merchant',
       };
 
       io.in(`merchant:${merchant._id}`).socketsJoin(orderId);
       io.to(`merchant:${merchant._id}`).emit("orderUpdate", emitPayload);
-      if (isWarehouseOrder && order.warehouseId) {
-        io.to(`warehouse:${order.warehouseId}`).emit("orderUpdate", emitPayload);
+      if (isWarehouseOrder && orderWhId) {
+        io.to(`warehouse:${orderWhId}`).emit("orderUpdate", emitPayload);
       }
       io.to(orderId).emit("orderUpdate", emitPayload);
 
@@ -222,6 +218,9 @@ export const orderRequestForMerchant = async (req, res) => {
 
     await order.save();
     emitOrderUpdate(io, orderId, order);
+    if (isWarehouseOrder && orderWhId) {
+      await emitWarehouseOrderUpdate(io, orderWhId, orderId, order);
+    }
     console.log(order, 'order');
     return res.status(200).json({
       message: "Order accepted & queued for rider.",
@@ -238,42 +237,35 @@ export const orderRequestForMerchant = async (req, res) => {
 export const getAllOrder = async (req, res) => {
   try {
     const merchant = await Merchant.findById(req.merchantId).select('accountType warehouseId');
-    
-    const enrichOrderWithPurchasedAmount = (order) => {
-      if ((order.customerDeliveryStatus === 'cancelled' || order.cancelledBy) && order.orderStatus !== 'cancelled') {
-        order.orderStatus = 'cancelled';
-      }
+    const isWarehouseAccount = merchant?.accountType === 'warehouse' && Boolean(merchant.warehouseId);
 
-      const isDecisionMade = ['completed', 'delivered', 'return_in_progress', 'selection_made', 'cancelled'].includes(order.orderStatus);
-      const acceptedItems = (order.items || []).filter(
-        item => item.tryStatus === 'accepted' || item.tryStatus === 'keep' || item.tryStatus === 'not-triable'
-      );
-      const acceptedTotal = acceptedItems.reduce((sum, item) => sum + (item.price * (item.quantity || 1)), 0);
+    const selectFields = 'orderStatus items totalAmount finalBilling deliveryRiderStatus createdAt updatedAt deliveryRiderId deliveryRiderDetails deliveryLocation userId otp cancellationRequest cancellationRequestReason riderUnresponsiveReport fulfillmentSource warehouseId warehouseDetails merchantId involvedMerchantIds fulfillmentType settlementStatus reason cancelledBy cancelledAt hasUnavailableItems unavailableItemsCount customerCancellationAllowed paymentStatus refundAmount customerDeliveryStatus';
 
-      if (isDecisionMade) {
-        order.actualPurchasedAmount = (order.finalBilling?.baseAmount !== undefined && order.finalBilling?.baseAmount !== null)
-          ? order.finalBilling.baseAmount
-          : acceptedTotal;
-      } else {
-        order.actualPurchasedAmount = order.totalAmount || acceptedTotal;
-      }
-      return order;
-    };
-
-    if (merchant?.accountType === 'warehouse' && merchant.warehouseId) {
-      const rawOrders = await WarehouseOrder.find({ warehouseId: merchant.warehouseId, orderStatus: { $ne: 'pending' } })
-        .select('orderStatus items totalAmount finalBilling deliveryRiderStatus createdAt updatedAt deliveryRiderId deliveryRiderDetails deliveryLocation userId otp cancellationRequest cancellationRequestReason riderUnresponsiveReport fulfillmentType settlementStatus reason cancelledBy cancelledAt hasUnavailableItems unavailableItemsCount customerCancellationAllowed paymentStatus refundAmount customerDeliveryStatus')
+    if (isWarehouseAccount) {
+      const rawOrders = await Order.find({
+        warehouseId: merchant.warehouseId,
+        fulfillmentSource: 'warehouse',
+        orderStatus: { $ne: 'pending' },
+      })
+        .populate('merchantId', 'shopName')
+        .populate('involvedMerchantIds', 'shopName')
+        .select(selectFields)
         .sort({ createdAt: -1 })
         .lean();
-      const orders = rawOrders.map(enrichOrderWithPurchasedAmount);
+      const orders = rawOrders.map((o) => enrichOrderForMerchantView(o, req.merchantId, true));
       return res.status(200).json({ orders });
     }
 
-    const rawOrders = await Order.find({ merchantId: req.merchantId, orderStatus: { $ne: 'pending' } })
-      .select('orderStatus items totalAmount finalBilling deliveryRiderStatus createdAt updatedAt deliveryRiderId deliveryRiderDetails deliveryLocation userId otp cancellationRequest cancellationRequestReason riderUnresponsiveReport reason cancelledBy cancelledAt hasUnavailableItems unavailableItemsCount customerCancellationAllowed paymentStatus refundAmount customerDeliveryStatus')
+    const rawOrders = await Order.find({
+      $or: [{ merchantId: req.merchantId }, { involvedMerchantIds: req.merchantId }],
+      orderStatus: { $ne: 'pending' },
+    })
+      .populate('warehouseId', 'name code')
+      .populate('merchantId', 'shopName')
+      .select(selectFields)
       .sort({ createdAt: -1 })
       .lean();
-    const orders = rawOrders.map(enrichOrderWithPurchasedAmount);
+    const orders = rawOrders.map((o) => enrichOrderForMerchantView(o, req.merchantId, false));
     return res.status(200).json({ orders });
   } catch (error) {
     return res.status(500).json({ message: "Error fetching orders" });
@@ -284,27 +276,13 @@ const findOrderForMerchant = async (orderId, merchantId) => {
   const merchant = await Merchant.findById(merchantId);
   if (!merchant) return { error: "Merchant not found", status: 404 };
 
-  let order = await Order.findById(orderId);
-  let isWarehouseOrder = false;
-
-  if (!order && merchant.accountType === 'warehouse') {
-    order = await WarehouseOrder.findById(orderId);
-    if (order) isWarehouseOrder = true;
+  const order = await Order.findById(orderId);
+  const access = checkMerchantOrderAccess(order, merchant);
+  if (!access.allowed) {
+    return { error: access.error, status: access.status };
   }
 
-  if (!order) return { error: "Order not found", status: 404 };
-
-  if (isWarehouseOrder) {
-    if (order.warehouseId?.toString() !== merchant.warehouseId?.toString()) {
-      return { error: "Forbidden: You do not own this order", status: 403 };
-    }
-  } else {
-    if (order.merchantId?.toString() !== merchantId.toString()) {
-      return { error: "Forbidden: You do not own this order", status: 403 };
-    }
-  }
-
-  return { order, isWarehouseOrder, merchant };
+  return { order, isWarehouseOrder: access.isWarehouseOrder, merchant };
 };
 
 export const requestOrderCancellation = async (req, res) => {
@@ -532,6 +510,9 @@ export const orderPacked = async (req, res) => {
     order.otp = generateOTP();
     await order.save();
     emitOrderUpdate(io, orderId, order);
+    if (isWarehouseOrder && order.warehouseId) {
+      await emitWarehouseOrderUpdate(io, order.warehouseId, orderId, order);
+    }
 
     // 📱 Rider notification: "Order packed, ready for pickup"
     if (order.deliveryRiderId) {
@@ -551,10 +532,7 @@ export const orderPacked = async (req, res) => {
 export const getPackingPhotos = async (req, res) => {
   try {
     const { orderId } = req.params;
-    let order = await Order.findById(orderId).select('packingPhotos items');
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId).select('packingPhotos items');
-    }
+    const order = await Order.findById(orderId).select('packingPhotos items');
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
@@ -576,12 +554,16 @@ export const uploadPackingPhoto = async (req, res) => {
       return res.status(400).json({ message: "orderId and itemId are required" });
     }
 
-    let order = await Order.findById(orderId);
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId);
-    }
-    if (!order) {
-      return res.status(404).json({ message: "Order not found" });
+    let order = null;
+    if (req.merchantId) {
+      const lookup = await findOrderForMerchant(orderId, req.merchantId);
+      if (lookup.error) return res.status(lookup.status).json({ message: lookup.error });
+      order = lookup.order;
+    } else {
+      order = await Order.findById(orderId);
+      if (!order) {
+        return res.status(404).json({ message: "Order not found" });
+      }
     }
 
     // Verify item exists in order
@@ -613,6 +595,9 @@ export const uploadPackingPhoto = async (req, res) => {
 
     const io = getIO();
     emitOrderUpdate(io, orderId, order);
+    if ((order.fulfillmentSource === 'warehouse' || order.warehouseId) && order.warehouseId) {
+      await emitWarehouseOrderUpdate(io, order.warehouseId, orderId, order);
+    }
 
     return res.status(200).json({
       success: true,
@@ -656,10 +641,7 @@ export const deletePackingPhoto = async (req, res) => {
 export const getPackingInfoPublic = async (req, res) => {
   try {
     const { orderId } = req.params;
-    let order = await Order.findById(orderId).select('packingPhotos items orderStatus');
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId).select('packingPhotos items orderStatus');
-    }
+    const order = await Order.findById(orderId).select('packingPhotos items orderStatus');
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
@@ -710,78 +692,179 @@ export const reportUnresponsiveRider = async (req, res) => {
 
 /**
  * GET /merchant/warehouse-sales
- * Returns all warehouse orders where this merchant is the consignment source.
- * Shown as a SEPARATE section in the merchant dashboard (not mixed with shop orders).
+ * Returns all warehouse-fulfilled orders containing this brand's items (Option A multi-brand aware).
+ * Shown as a read-only section in the brand merchant dashboard.
  */
 export const getMyWarehouseSales = async (req, res) => {
   try {
     const merchantId = req.merchantId;
+    const merchantObjId = new mongoose.Types.ObjectId(merchantId);
     const { orderStatus, page = 1, limit = 20 } = req.query;
 
-    const filter = { sourceMerchantId: merchantId };
-    if (orderStatus) filter.orderStatus = orderStatus;
+    const filter = {
+      fulfillmentSource: 'warehouse',
+      $or: [{ merchantId: merchantObjId }, { involvedMerchantIds: merchantObjId }],
+      orderStatus: orderStatus || { $ne: 'pending' },
+    };
 
     const skip = (Number(page) - 1) * Number(limit);
 
     const [orders, total] = await Promise.all([
-      WarehouseOrder.find(filter)
+      Order.find(filter)
         .populate('warehouseId', 'name code')
         .select(
-          'orderStatus fulfillmentType items totalAmount commissionRate commissionAmount merchantPayout settlementStatus createdAt warehouseId warehouseDetails'
+          'orderStatus fulfillmentSource deliveryMode items totalAmount finalBilling commissionRate commissionAmount merchantPayout merchantSettlements settlementStatus createdAt warehouseId warehouseDetails merchantId involvedMerchantIds'
         )
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(Number(limit))
         .lean(),
-      WarehouseOrder.countDocuments(filter),
+      Order.countDocuments(filter),
     ]);
 
-    // Summary stats for merchant dashboard
-    const stats = await WarehouseOrder.aggregate([
-      { $match: { sourceMerchantId: merchantId } },
+    const enrichedOrders = orders.map((o) => {
+      const mSettlement = (o.merchantSettlements || []).find(
+        (ms) => ms.merchantId?.toString() === merchantId.toString()
+      );
+      const myItems = (o.items || []).filter(
+        (it) => !it.merchantId || it.merchantId.toString() === merchantId.toString()
+      );
+      return {
+        ...o,
+        canOperate: false,
+        myItemsCount: myItems.length,
+        myMerchantPayout: mSettlement ? mSettlement.merchantPayout : o.merchantPayout,
+        mySalesAmount: mSettlement ? mSettlement.salesAmount : undefined,
+      };
+    });
+
+    // Summary stats across both primary and secondary-brand orders in unified Order collection
+    const stats = await Order.aggregate([
+      {
+        $match: {
+          fulfillmentSource: 'warehouse',
+          $or: [{ merchantId: merchantObjId }, { involvedMerchantIds: merchantObjId }],
+          orderStatus: { $ne: 'pending' },
+        },
+      },
+      {
+        $addFields: {
+          _mySettlement: {
+            $arrayElemAt: [
+              {
+                $filter: {
+                  input: { $ifNull: ['$merchantSettlements', []] },
+                  as: 'ms',
+                  cond: { $eq: ['$$ms.merchantId', merchantObjId] },
+                },
+              },
+              0,
+            ],
+          },
+          _isMultiBrand: { $gt: [{ $size: { $ifNull: ['$involvedMerchantIds', []] } }, 1] },
+          _myAcceptedSales: {
+            $sum: {
+              $map: {
+                input: {
+                  $filter: {
+                    input: { $ifNull: ['$items', []] },
+                    as: 'item',
+                    cond: {
+                      $and: [
+                        { $in: ['$$item.tryStatus', ['accepted', 'not-triable', 'keep']] },
+                        {
+                          $or: [
+                            { $eq: ['$$item.merchantId', merchantObjId] },
+                            { $eq: [{ $ifNull: ['$$item.merchantId', null] }, null] },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+                as: 'it',
+                in: { $multiply: ['$$it.price', { $ifNull: ['$$it.quantity', 1] }] },
+              },
+            },
+          },
+          _myAllItemsTotal: {
+            $sum: {
+              $map: {
+                input: {
+                  $filter: {
+                    input: { $ifNull: ['$items', []] },
+                    as: 'item',
+                    cond: {
+                      $and: [
+                        { $ne: ['$$item.status', 'out_of_stock'] },
+                        {
+                          $or: [
+                            { $eq: ['$$item.merchantId', merchantObjId] },
+                            { $eq: [{ $ifNull: ['$$item.merchantId', null] }, null] },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+                as: 'it',
+                in: { $multiply: ['$$it.price', { $ifNull: ['$$it.quantity', 1] }] },
+              },
+            },
+          },
+        },
+      },
       {
         $group: {
           _id: null,
           totalSales: {
             $sum: {
               $cond: [
-                { $in: ["$orderStatus", ["delivered", "completed"]] },
+                { $ne: ['$_mySettlement', null] },
+                { $ifNull: ['$_mySettlement.salesAmount', 0] },
                 {
                   $cond: [
-                    { $and: [{ $ne: ["$finalBilling.baseAmount", null] }, { $gte: ["$finalBilling.baseAmount", 0] }] },
-                    "$finalBilling.baseAmount",
+                    { $in: ['$orderStatus', ['delivered', 'completed', 'selection_made']] },
                     {
-                      $sum: {
-                        $map: {
-                          input: {
-                            $filter: {
-                              input: { $ifNull: ["$items", []] },
-                              as: "item",
-                              cond: { $in: ["$$item.tryStatus", ["accepted", "not-triable", "keep"]] }
-                            }
-                          },
-                          as: "it",
-                          in: { $multiply: ["$$it.price", { $ifNull: ["$$it.quantity", 1] }] }
-                        }
-                      }
-                    }
-                  ]
+                      $cond: [
+                        {
+                          $and: [
+                            { $not: '$_isMultiBrand' },
+                            { $ne: ['$finalBilling.baseAmount', null] },
+                            { $gte: ['$finalBilling.baseAmount', 0] },
+                          ],
+                        },
+                        '$finalBilling.baseAmount',
+                        '$_myAcceptedSales',
+                      ],
+                    },
+                    {
+                      $cond: ['$_isMultiBrand', '$_myAllItemsTotal', { $ifNull: ['$totalAmount', '$_myAllItemsTotal'] }],
+                    },
+                  ],
                 },
-                "$totalAmount"
-              ]
-            }
+              ],
+            },
           },
-          totalPayout: { $sum: '$merchantPayout' },
+          totalPayout: {
+            $sum: {
+              $cond: [
+                { $ne: ['$_mySettlement', null] },
+                { $ifNull: ['$_mySettlement.merchantPayout', 0] },
+                { $ifNull: ['$merchantPayout', 0] },
+              ],
+            },
+          },
           totalOrders: { $sum: 1 },
           pendingSettlements: {
-            $sum: { $cond: [{ $eq: ['$settlementStatus', 'unsettled'] }, 1, 0] },
+            $sum: { $cond: [{ $ne: ['$settlementStatus', 'settled'] }, 1, 0] },
           },
         },
       },
     ]);
 
     return res.status(200).json({
-      orders,
+      orders: enrichedOrders,
       total,
       page: Number(page),
       limit: Number(limit),

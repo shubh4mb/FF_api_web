@@ -1,17 +1,24 @@
 import Order from "../../models/order.model.js";
 import mongoose from "mongoose";
+import { getDayStartIST, IST_OFFSET_MS } from "../../helperFns/weeklyPayoutHelper.js";
 
 export const getMerchantAnalytics = async (req, res) => {
     try {
         const { merchantId } = req;
         const { startDate, endDate } = req.query;
+        const mObjId = new mongoose.Types.ObjectId(merchantId);
 
-        let matchStage = { merchantId: new mongoose.Types.ObjectId(merchantId) };
+        let matchStage = {
+            $or: [{ merchantId: mObjId }, { involvedMerchantIds: mObjId }]
+        };
 
         if (startDate && endDate) {
+            const startIST = getDayStartIST(new Date(`${startDate}T12:00:00Z`));
+            const endISTStart = getDayStartIST(new Date(`${endDate}T12:00:00Z`));
+            const endIST = new Date(endISTStart.getTime() + 24 * 60 * 60 * 1000 - 1);
             matchStage.createdAt = {
-                $gte: new Date(startDate + "T00:00:00.000Z"),
-                $lte: new Date(endDate + "T23:59:59.999Z")
+                $gte: startIST,
+                $lte: endIST
             };
         }
 
@@ -189,12 +196,12 @@ export const getMerchantAnalytics = async (req, res) => {
         const returnRate = formattedStats.deliveredOrders > 0 ? (formattedStats.returnedOrders / formattedStats.deliveredOrders) * 100 : 0;
         const deliveryRate = formattedStats.totalOrders > 0 ? (formattedStats.deliveredOrders / formattedStats.totalOrders) * 100 : 0;
 
-        // Fill missing dates in dailyTrend
+        // Fill missing dates in dailyTrend (IST calendar dates)
         const filledTrend = [];
         if (startDate && endDate) {
             const dateMap = new Map(dailyTrend.map(d => [d._id, d]));
-            let currDate = new Date(startDate + "T00:00:00.000Z");
-            let endD = new Date(endDate + "T00:00:00.000Z");
+            let currDate = new Date(getDayStartIST(new Date(`${startDate}T12:00:00Z`)).getTime() + IST_OFFSET_MS);
+            const endD = new Date(getDayStartIST(new Date(`${endDate}T12:00:00Z`)).getTime() + IST_OFFSET_MS);
             
             while (currDate <= endD) {
                 const dateStr = currDate.toISOString().split('T')[0];
@@ -205,7 +212,7 @@ export const getMerchantAnalytics = async (req, res) => {
                     delivered: 0,
                     returns: 0
                 });
-                currDate.setDate(currDate.getDate() + 1);
+                currDate.setUTCDate(currDate.getUTCDate() + 1);
             }
         }
 

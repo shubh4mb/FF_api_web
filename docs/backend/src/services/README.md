@@ -45,5 +45,9 @@ will surprise you:
 - **`[OFFER_DEBUG]` logs the full cart on every call**, unconditionally, in production. **B10.**
 - `import fs from 'fs'` is dead. **B12.**
 
-**`availableOffers` is returned but the customer app's API client type drops it**, so the "choose a different
-offer" feature is ~80% built and 0% exposed. §6 of the report.
+- **`availableOffers` is returned but the customer app's API client type drops it**, so the "choose a different
+  offer" feature is ~80% built and 0% exposed. §6 of the report.
+- `validateOfferEligibility` accepts `{ skipCartItemCheck = false }`; `getAvailableOffersForUser` sets it when
+  called without cart items (`GET /api/user/offers`) so account-level checks (`maxUsagePerUser`,
+  `firstTimeUserOnly`, time window) still gate eligibility while empty-cart browsing does not fail every
+  unused offer on `"No eligible items in cart for this offer"`.

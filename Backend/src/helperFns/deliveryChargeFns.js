@@ -53,12 +53,13 @@ export async function calculateDeliveryCharge({
   }
 
   const finalizedRoadDistance = Number(roadDistanceKm.toFixed(2));
+  const billableDistanceKm = Math.max(1, finalizedRoadDistance);
 
-  // Charge Calculation (using Road Distance)
-  const dCharge = finalizedRoadDistance * deliveryPerKmRate + waitingCharge;
+  // Charge Calculation (using Road Distance, minimum 1 km billable)
+  const dCharge = billableDistanceKm * deliveryPerKmRate + waitingCharge;
   const deliveryCharge = Math.ceil(dCharge);
 
-  const rCharge = finalizedRoadDistance * returnPerKmRate;
+  const rCharge = billableDistanceKm * returnPerKmRate;
   const returnCharge = Math.ceil(rCharge);
 
   // Estimated Time Calculation (3m merchant prep + 10m rider pickup + road duration)

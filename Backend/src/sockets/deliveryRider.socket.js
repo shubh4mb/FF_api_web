@@ -6,7 +6,6 @@ import { inferZone } from "../utils/zoneInfer.js";
 import { heartbeatSession } from "../helperFns/onlineSessionHelper.js";
 import PendingOrder from "../models/pendingOrders.model.js";
 import Order from "../models/order.model.js";
-import WarehouseOrder from "../models/warehouseOrder.model.js";
 import { clearRiderTimeout } from "../helperFns/riderTimeoutHelper.js";
 import { matchQueuedOrders } from "../helperFns/orderFns.js";
 export const registerDeliveryRiderSockets = (io, socket) => {
@@ -96,35 +95,27 @@ export const registerDeliveryRiderSockets = (io, socket) => {
     // If rider has an active order, emit it again so their frontend can resume
     if (keepOrder) {
       try {
-        let fullOrder = await Order.findById(keepOrder)
+        const fullOrder = await Order.findById(keepOrder)
           .populate('merchantId', 'shopName address')
+          .populate('warehouseId', 'name code address')
           .populate('userId', 'name phoneNumber')
           .lean();
-        if (!fullOrder) {
-          fullOrder = await WarehouseOrder.findById(keepOrder)
-            .populate('warehouseId', 'name address')
-            .populate('sourceMerchantId', 'shopName')
-            .populate('userId', 'name phoneNumber')
-            .lean();
-          if (fullOrder) {
-            fullOrder.merchantId = {
-              _id: fullOrder.warehouseId?._id || fullOrder.warehouseId,
-              shopName: fullOrder.warehouseDetails?.name || fullOrder.warehouseId?.name || "Warehouse Hub",
-              address: fullOrder.warehouseId?.address || fullOrder.pickupLocation,
-            };
-          }
-        }
 
         const isCompletedOrCancelled =
           !fullOrder ||
-          ["completed", "cancelled"].includes(fullOrder.deliveryRiderStatus) ||
-          ["completed", "cancelled"].includes(fullOrder.orderStatus);
+          ["completed", "cancelled", "rejected"].includes(fullOrder.deliveryRiderStatus) ||
+          ["completed", "cancelled", "rejected"].includes(fullOrder.orderStatus);
 
         if (isCompletedOrCancelled) {
           // Clear completed/cancelled order from redis meta
           await setRiderMeta(riderIdStr, zoneId, {
             assignedOrderId: "",
             isBusy: "false",
+          });
+          socket.emit("orderCancelled", {
+            orderId: keepOrder,
+            reason: fullOrder?.reason || "Order is no longer active",
+            orderStatus: fullOrder?.orderStatus || "cancelled",
           });
         } else {
           const isAssignedOrOffered = fullOrder.deliveryRiderId?.toString() === riderIdStr || keepOrder === fullOrder._id.toString();
@@ -144,16 +135,30 @@ export const registerDeliveryRiderSockets = (io, socket) => {
               fullOrder.userId?.name ||
               "Customer";
 
+            const shopPhone =
+              fullOrder.warehouseId?.manager?.phone ||
+              fullOrder.warehouseId?.phone ||
+              fullOrder.merchantId?.pickupContactNumber ||
+              fullOrder.merchantId?.storeMobileNumber ||
+              fullOrder.merchantId?.phoneNumber ||
+              fullOrder.merchantId?.managerPhoneNumber ||
+              null;
+
             const riderPayload = {
               _id: fullOrder._id,
               orderId: fullOrder._id.toString(),
               orderStatus: fullOrder.orderStatus,
               deliveryRiderStatus: fullOrder.deliveryRiderStatus,
+              customerDeliveryStatus: fullOrder.customerDeliveryStatus,
+              fulfillmentSource: fullOrder.fulfillmentSource,
+              warehouseId: fullOrder.warehouseId,
+              warehouseDetails: fullOrder.warehouseDetails,
               pickupLocation: fullOrder.pickupLocation,
               deliveryLocation: fullOrder.deliveryLocation,
               address: fullOrder.deliveryLocation?.addressLine1 || fullOrder.deliveryLocation?.street || "No address",
               customerPhone,
               customerName,
+              shopPhone,
               merchantId: fullOrder.merchantId,
               items: fullOrder.items,
               deliveryCharge: baseDeliveryCharge,
@@ -165,6 +170,17 @@ export const registerDeliveryRiderSockets = (io, socket) => {
               finalBilling: fullOrder.finalBilling,
               totalAmount: fullOrder.finalBilling?.totalPayable || fullOrder.totalAmount,
               deliveryAmount: totalRiderEarnings > 0 ? totalRiderEarnings : (fullOrder.deliveryCharge || 100),
+              paymentStatus: fullOrder.paymentStatus,
+              paymentMethod: fullOrder.paymentMethod,
+              trialPhaseStart: fullOrder.trialPhaseStart,
+              trialPhaseEnd: fullOrder.trialPhaseEnd,
+              trialPhaseDuration: fullOrder.trialPhaseDuration,
+              overtimePenalty: fullOrder.overtimePenalty,
+              waitingTimeCharge: fullOrder.waitingTimeCharge,
+              photoVerified: fullOrder.photoVerified || false,
+              returnPhotos: fullOrder.returnPhotos || [],
+              deliveryFeeRecovery: fullOrder.deliveryFeeRecovery,
+              appliedOffers: fullOrder.appliedOffers,
               customerLocation: fullOrder.deliveryLocation?.coordinates
                 ? {
                   lat: fullOrder.deliveryLocation.coordinates[1],
@@ -212,10 +228,7 @@ export const registerDeliveryRiderSockets = (io, socket) => {
     let assignedOrderId = orderIdIfAny || "";
     if (!assignedOrderId && currentMeta?.assignedOrderId) {
       try {
-        let checkOrder = await Order.findById(currentMeta.assignedOrderId).select("orderStatus deliveryRiderStatus");
-        if (!checkOrder) {
-          checkOrder = await WarehouseOrder.findById(currentMeta.assignedOrderId).select("orderStatus deliveryRiderStatus");
-        }
+        const checkOrder = await Order.findById(currentMeta.assignedOrderId).select("orderStatus deliveryRiderStatus");
         if (checkOrder && !["completed", "cancelled"].includes(checkOrder.orderStatus) && !["completed", "cancelled"].includes(checkOrder.deliveryRiderStatus)) {
           assignedOrderId = currentMeta.assignedOrderId;
         } else {

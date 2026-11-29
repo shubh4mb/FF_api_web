@@ -1,4 +1,5 @@
-import WarehouseOrder from '../../models/warehouseOrder.model.js';
+import Order from '../../models/order.model.js';
+import CourierOrder from '../../models/courierOrder.model.js';
 import ProductFlat from '../../models/productFlat.model.js';
 import Warehouse from '../../models/warehouse.model.js';
 import Cart from '../../models/cart.model.js';
@@ -17,6 +18,7 @@ import { getIO } from '../../config/socket.js';
 import { notifyWarehouse } from '../../sockets/warehouseOrder.socket.js';
 import { isBackendInTestMode } from '../../helperFns/testModeHelper.js';
 import { sendOrderAlertToWhatsApp } from '../../services/whatsapp.service.js';
+import { findBestOffers, recordOfferUsage } from '../../services/offerEngine.js';
 
 
 /**
@@ -121,9 +123,12 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
     });
   }
 
-  // ── 5. Validate stock + build order items ──
+  // ── 5. Validate stock + build unified order items (preserving per-item brand merchantId) ──
   let totalAmount = 0;
   const orderItems = [];
+  const involvedMerchantSet = new Set();
+  const brandTotals = {};
+  const enrichedOfferItems = [];
 
   for (const cartItem of warehouseItems) {
     let whProduct = await ProductFlat.findOne({
@@ -185,11 +190,28 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
       );
     }
 
+    const itemMerchantId = whProduct.merchantId || whProduct.sourceMerchantId || null;
+    if (itemMerchantId) {
+      const mStr = itemMerchantId.toString();
+      involvedMerchantSet.add(mStr);
+      brandTotals[mStr] = (brandTotals[mStr] || 0) + (whProduct.price * cartItem.quantity);
+    }
+
+    enrichedOfferItems.push({
+      productId: whProduct,
+      variantId: cartItem.variantId,
+      price: whProduct.price,
+      quantity: cartItem.quantity,
+      merchantId: itemMerchantId,
+    });
+
     for (let i = 0; i < cartItem.quantity; i++) {
       totalAmount += whProduct.price;
       orderItems.push({
+        productId: whProduct._id,
         warehouseProductId: whProduct.styleGroupId || whProduct._id,
         variantId: cartItem.variantId,
+        merchantId: itemMerchantId,
         name: whProduct.name,
         quantity: 1,
         price: whProduct.price,
@@ -202,51 +224,106 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
 
   if (!orderItems.length) throw new ApiError(400, 'No valid items to order');
 
-  // ── 6. Commission calculation ──
+  // ── 6. Commission & Brand Merchant Attribution ──
   const firstProduct = await ProductFlat.findById(warehouseItems[0].variantId);
   const commissionRate = await resolveCommissionRate(firstProduct, warehouse, config);
   const commissionAmount = Math.round((totalAmount * commissionRate) / 100);
   const merchantPayout = totalAmount - commissionAmount;
 
-  const sourceMerchantId = firstProduct?.merchantId || firstProduct?.sourceMerchantId || warehouse._id;
-  const sourceMerchant = await Merchant.findById(sourceMerchantId).lean();
+  const involvedMerchantIds = Array.from(involvedMerchantSet).map(id => new mongoose.Types.ObjectId(id));
+  const primaryMerchantId = firstProduct?.merchantId || firstProduct?.sourceMerchantId || involvedMerchantIds[0] || warehouse._id;
+  const primaryMerchant = await Merchant.findById(primaryMerchantId).lean();
+
+  // ── 6b. Evaluate Offers & Coupons ──
+  let appliedOffers = [];
+  let totalDiscount = 0;
+  let freeDelivery = false;
+  let freeReturn = false;
+
+  try {
+    const merchantTotals = { flashmart: totalAmount, ...brandTotals };
+    const offerResult = await findBestOffers(
+      userId,
+      {
+        items: enrichedOfferItems,
+        subtotal: totalAmount,
+        merchantTotals,
+        totalDeliveryCharge: deliveryCharge,
+        totalReturnCharge: returnCharge,
+      },
+      cart.couponCode || null,
+      cart.selectedOffers || [],
+      'try_and_buy'
+    );
+    totalDiscount = offerResult.totalDiscount || 0;
+    freeDelivery = Boolean(offerResult.freeDelivery);
+    freeReturn = Boolean(offerResult.freeReturn || offerResult.freeDelivery);
+    appliedOffers = (offerResult.appliedOffers || []).map(o => ({
+      offerId: o._id,
+      title: o.title,
+      description: o.description,
+      couponCode: o.couponCode || null,
+      scope: o.scope || 'admin',
+      discountType: o.discountType,
+      discountValue: o.discountValue,
+      discountApplied: o.discountAmount || 0,
+      freeDelivery: Boolean(o.freeDelivery),
+      freeReturn: Boolean(o.freeReturn || o.freeDelivery),
+      freeWaiting: Boolean(o.freeWaiting || o.freeDelivery),
+      conditions: {
+        minCartValue: o.conditions?.minCartValue || 0,
+        minOrderValue: o.conditions?.minOrderValue || 0,
+      },
+      merchantId: o.merchantId || null,
+      merchantName: o.scope === 'merchant' ? (primaryMerchant?.shopName || null) : null,
+    }));
+  } catch (offerErr) {
+    console.error('[Warehouse TB] Offer engine error (non-blocking):', offerErr.message);
+  }
+
+  const effectiveDeliveryCharge = freeDelivery ? 0 : deliveryCharge;
+  const effectiveReturnCharge = freeReturn ? 0 : returnCharge;
 
   // ── 7. Payment ──
   const serviceGST = 0;
   const tipAmount = Math.max(0, Number(deliveryTip) || 0);
   // In Try & Buy, upfront delivery fee is ₹0 (all settled post-trial)
-  const upfrontPayable = 0;
-  const finalPayable = Math.round(totalAmount + deliveryCharge + returnCharge + tipAmount + serviceGST);
+  const finalPayable = Math.max(0, Math.round(totalAmount - totalDiscount + effectiveDeliveryCharge + effectiveReturnCharge + tipAmount + serviceGST));
 
   const razorpayOrderId = `free_${Date.now()}`;
   const paymentStatus = 'delivery_fee_paid';
   const orderStatus = 'placed';
 
-  // ── 8. Create WarehouseOrder ──
-  const pendingOrder = new WarehouseOrder({
+  // ── 8. Create Unified Order (fulfillmentSource = 'warehouse') ──
+  const pendingOrder = new Order({
     userId,
+    merchantId: primaryMerchantId,
+    involvedMerchantIds,
+    merchantDetails: {
+      name: primaryMerchant?.shopName || warehouse.name || 'FlashFits Hub',
+      phone: primaryMerchant?.phoneNumber || null,
+    },
+    fulfillmentSource: 'warehouse',
     warehouseId: warehouse._id,
     warehouseDetails: { name: warehouse.name, code: warehouse.code },
-    sourceMerchantId,
-    merchantDetails: {
-      name: sourceMerchant?.shopName || 'FlashFits Hub',
-      phone: sourceMerchant?.phoneNumber || null,
-    },
-    fulfillmentType: 'try_and_buy',
     items: orderItems,
     totalAmount,
     commissionRate,
     commissionAmount,
     merchantPayout,
+    couponCode: cart.couponCode || null,
+    appliedOffers,
     finalBilling: {
       baseAmount: totalAmount,
       deliveryTip: tipAmount,
       serviceGST,
+      discount: totalDiscount,
+      deliveryCharge: effectiveDeliveryCharge,
       totalPayable: finalPayable,
     },
-    deliveryCharge,
+    deliveryCharge: effectiveDeliveryCharge,
     originalDeliveryCharge: deliveryCharge,
-    returnCharge,
+    returnCharge: effectiveReturnCharge,
     originalReturnCharge: returnCharge,
     deliveryDistance: roadDistanceKm,
     estimatedTime,
@@ -265,7 +342,7 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
       deliveryInstructions: deliveryAddress.deliveryInstructions,
       coordinates: userCoords,
     },
-    // Pickup = warehouse address (not a merchant shop!)
+    // Pickup = warehouse address (operational hub), NOT brand merchant address!
     pickupLocation: { coordinates: warehouseCoords },
     razorpayOrderId,
     paymentStatus,
@@ -274,6 +351,15 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
   });
 
   await pendingOrder.save();
+
+  // Record offer usage idempotently
+  for (const offer of appliedOffers) {
+    if (offer.offerId) {
+      recordOfferUsage(userId, offer.offerId, pendingOrder._id, 'Order', offer.discountApplied || 0).catch(err =>
+        console.error('[Warehouse TB] Offer usage error (non-blocking):', err.message)
+      );
+    }
+  }
 
   // ── 9. Reserve stock ──
   for (const cartItem of warehouseItems) {
@@ -372,9 +458,10 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
   // Standard courier delivery charge (flat for now)
   const deliveryCharge = 40;
 
-  // Build items + total
+  // Build items + total (preserving per-item brand merchantId)
   let totalAmount = 0;
   const orderItems = [];
+  const involvedMerchantSet = new Set();
 
   for (const cartItem of warehouseItems) {
     let whProduct = await ProductFlat.findOne({
@@ -431,16 +518,20 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
       throw new ApiError(400, `Insufficient stock for ${whProduct.name} (${cartItem.size}). Available: ${available}`);
     }
 
+    const itemMerchantId = whProduct.merchantId || whProduct.sourceMerchantId || null;
+    if (itemMerchantId) involvedMerchantSet.add(itemMerchantId.toString());
+
     totalAmount += whProduct.price * cartItem.quantity;
     orderItems.push({
+      productId: whProduct._id,
       warehouseProductId: whProduct.styleGroupId || whProduct._id,
       variantId: cartItem.variantId,
+      merchantId: itemMerchantId,
       name: whProduct.name,
       quantity: cartItem.quantity,
       price: whProduct.price,
       size: cartItem.size,
       image: cartItem.image?.url || (typeof cartItem.image === 'string' ? cartItem.image : '') || whProduct.images?.[0]?.url || '',
-      tryStatus: 'not-triable',
     });
   }
 
@@ -451,7 +542,8 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
   const commissionAmount = Math.round((totalAmount * commissionRate) / 100);
   const merchantPayout = totalAmount - commissionAmount;
 
-  const sourceMerchantId = firstProduct?.merchantId || firstProduct?.sourceMerchantId || warehouse._id;
+  const involvedMerchantIds = Array.from(involvedMerchantSet).map(id => new mongoose.Types.ObjectId(id));
+  const sourceMerchantId = firstProduct?.merchantId || firstProduct?.sourceMerchantId || involvedMerchantIds[0] || warehouse._id;
   const sourceMerchant = await Merchant.findById(sourceMerchantId).lean();
 
   const totalPayable = totalAmount + deliveryCharge;
@@ -471,24 +563,24 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     paymentStatus = 'pending';
   }
 
-  const order = new WarehouseOrder({
+  const order = new CourierOrder({
     userId,
-    warehouseId: warehouse._id,
-    warehouseDetails: { name: warehouse.name, code: warehouse.code },
-    sourceMerchantId,
+    merchantId: sourceMerchantId,
+    involvedMerchantIds,
     merchantDetails: {
-      name: sourceMerchant?.shopName || 'FlashFits Hub',
+      name: sourceMerchant?.shopName || warehouse.name || 'FlashFits Hub',
       phone: sourceMerchant?.phoneNumber || null,
     },
-    fulfillmentType: 'courier',
+    fulfillmentSource: 'warehouse',
+    warehouseId: warehouse._id,
+    warehouseDetails: { name: warehouse.name, code: warehouse.code },
     items: orderItems,
     totalAmount,
+    deliveryCharge,
+    totalPayable,
     commissionRate,
     commissionAmount,
     merchantPayout,
-    finalBilling: { baseAmount: totalAmount, deliveryCharge, totalPayable },
-    deliveryCharge,
-    pickupLocation: { coordinates: warehouse.address.location.coordinates },
     deliveryLocation: {
       name: deliveryAddress.name,
       phone: deliveryAddress.phone,
@@ -568,7 +660,16 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
 export const verifyWarehousePayment = asyncHandler(async (req, res) => {
   const { razorpayOrderId, razorpayPaymentId, razorpaySignature, orderId } = req.body;
 
-  const order = await WarehouseOrder.findById(orderId);
+  let order = await Order.findById(orderId);
+  let orderModelName = 'Order';
+  let isCourier = false;
+  if (!order) {
+    order = await CourierOrder.findById(orderId);
+    if (order) {
+      orderModelName = 'CourierOrder';
+      isCourier = true;
+    }
+  }
   if (!order) throw new ApiError(404, 'Order not found');
 
   // Verify signature
@@ -584,15 +685,15 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
   }
 
   order.razorpayPaymentId = razorpayPaymentId;
-  order.paymentStatus = order.fulfillmentType === 'courier' ? 'paid' : 'delivery_fee_paid';
+  order.paymentStatus = isCourier ? 'paid' : 'delivery_fee_paid';
   order.orderStatus = 'placed';
   await order.save();
 
   // Auto-record Inflow in Unified Transaction Ledger
   try {
     const { recordTransaction } = await import('../../helperFns/transactionHelper.js');
-    const paymentAmount = order.fulfillmentType === 'courier'
-      ? (order.finalBilling?.totalPayable ?? order.totalAmount ?? 0)
+    const paymentAmount = isCourier
+      ? (order.totalPayable ?? order.finalBilling?.totalPayable ?? order.totalAmount ?? 0)
       : (order.deliveryCharge || 0);
 
     if (paymentAmount > 0) {
@@ -611,9 +712,8 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
           phone: order.deliveryLocation?.phone || '',
         },
         orderId: order._id,
-        orderModel: 'WarehouseOrder',
-        warehouseOrderId: order._id,
-        notes: `Customer payment collected for Warehouse Order #${order._id.toString().slice(-6).toUpperCase()} (${order.fulfillmentType})`,
+        orderModel: orderModelName,
+        notes: `Customer payment collected for Warehouse Order #${order._id.toString().slice(-6).toUpperCase()} (${isCourier ? 'courier' : 'try_and_buy'})`,
       });
     }
   } catch (txnLedgerErr) {
@@ -630,7 +730,7 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
   // 📱 WhatsApp Admin Alert
   sendOrderAlertToWhatsApp({
     orderDoc: order,
-    orderType: order.fulfillmentType === 'courier' ? 'warehouse_courier' : 'warehouse',
+    orderType: isCourier ? 'warehouse_courier' : 'warehouse',
   }).catch((err) =>
     console.error('[WhatsApp Alert] Warehouse payment verify error:', err.message)
   );
@@ -647,20 +747,34 @@ export const getMyWarehouseOrders = asyncHandler(async (req, res) => {
   const userId = req.user.userId;
   const { fulfillmentType, page = 1, limit = 10 } = req.query;
 
-  const filter = { userId };
-  if (fulfillmentType) filter.fulfillmentType = fulfillmentType;
-
+  const filter = { userId, fulfillmentSource: 'warehouse' };
   const skip = (Number(page) - 1) * Number(limit);
 
-  const orders = await WarehouseOrder.find(filter)
-    .populate('warehouseId', 'name code')
-    .populate('sourceMerchantId', 'shopName logo')
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(Number(limit))
-    .lean();
+  const [tbOrders, courierOrders] = await Promise.all([
+    fulfillmentType === 'courier'
+      ? []
+      : Order.find(filter)
+          .populate('warehouseId', 'name code')
+          .populate('merchantId', 'shopName logo')
+          .sort({ createdAt: -1 })
+          .lean(),
+    fulfillmentType === 'try_and_buy'
+      ? []
+      : CourierOrder.find(filter)
+          .populate('warehouseId', 'name code')
+          .populate('merchantId', 'shopName logo')
+          .sort({ createdAt: -1 })
+          .lean(),
+  ]);
 
-  return res.status(200).json({ orders, page: Number(page), limit: Number(limit) });
+  const combined = [
+    ...tbOrders.map(o => ({ ...o, fulfillmentType: 'try_and_buy', isWarehouseOrder: true })),
+    ...courierOrders.map(o => ({ ...o, fulfillmentType: 'courier', isWarehouseOrder: true })),
+  ]
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    .slice(skip, skip + Number(limit));
+
+  return res.status(200).json({ orders: combined, page: Number(page), limit: Number(limit) });
 });
 
 /**
@@ -668,14 +782,19 @@ export const getMyWarehouseOrders = asyncHandler(async (req, res) => {
  * Get detail of a single warehouse order for the authenticated user.
  */
 export const getWarehouseOrderDetail = asyncHandler(async (req, res) => {
-  const order = await WarehouseOrder.findOne({
-    _id: req.params.orderId,
-    userId: req.user.userId,
-  })
+  const filter = { _id: req.params.orderId, userId: req.user.userId };
+  let order = await Order.findOne(filter)
     .populate('warehouseId', 'name code address')
-    .populate('sourceMerchantId', 'shopName logo')
+    .populate('merchantId', 'shopName logo')
     .populate('deliveryRiderId', 'name phone')
     .lean();
+
+  if (!order) {
+    order = await CourierOrder.findOne(filter)
+      .populate('warehouseId', 'name code address')
+      .populate('merchantId', 'shopName logo')
+      .lean();
+  }
 
   if (!order) throw new ApiError(404, 'Order not found');
 

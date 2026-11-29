@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 
 const orderEntrySchema = new mongoose.Schema({
     orderId: { type: mongoose.Schema.Types.ObjectId, refPath: "orderModel" },
-    orderModel: { type: String, enum: ["Order", "CourierOrder", "WarehouseOrder"], default: "Order" },
+    orderModel: { type: String, enum: ["Order", "CourierOrder"], default: "Order" },
     amount: { type: Number, required: true }, // Net payout credited
     type: { type: String, enum: ["credit", "debit"], required: true },
     grossAmount: { type: Number, default: 0 }, // Retail item value

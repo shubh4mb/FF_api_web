@@ -96,18 +96,12 @@ const transactionSchema = new mongoose.Schema(
     },
     orderModel: {
       type: String,
-      enum: ["Order", "CourierOrder", "WarehouseOrder"],
+      enum: ["Order", "CourierOrder"],
       default: "Order",
     },
     courierOrderId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "CourierOrder",
-      default: null,
-      index: true,
-    },
-    warehouseOrderId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "WarehouseOrder",
       default: null,
       index: true,
     },
@@ -167,7 +161,6 @@ transactionSchema.index({ category: 1, createdAt: -1 });
 transactionSchema.index({ recipientType: 1, recipientId: 1 });
 transactionSchema.index({ type: 1, status: 1 });
 transactionSchema.index({ courierOrderId: 1 });
-transactionSchema.index({ warehouseOrderId: 1 });
 
 export default mongoose.models.Transaction ||
   mongoose.model("Transaction", transactionSchema);

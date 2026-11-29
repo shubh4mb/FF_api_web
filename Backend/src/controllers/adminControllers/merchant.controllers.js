@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import Merchant from "../../models/merchant.model.js";
 import Zone from "../../models/zone.model.js";
 import Order from "../../models/order.model.js";
-import WarehouseOrder from "../../models/warehouseOrder.model.js";
 import { storageService } from "../../services/storage.service.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -640,26 +639,20 @@ export const getMerchantStatusOverview = asyncHandler(async (req, res) => {
     'return_in_progress'
   ];
 
-  const [merchants, activeOrders, activeWarehouseOrders] = await Promise.all([
+  const [merchants, activeOrders] = await Promise.all([
     Merchant.find({})
-      .select('shopName phoneNumber email logo address zoneName zoneId isOnline isVerified isActive status operatingHours fulfillmentType warehouseStatus isStoreActive createdAt updatedAt')
+      .select('shopName phoneNumber email logo address zoneName zoneId isOnline isVerified isActive status operatingHours fulfillmentType warehouseStatus isStoreActive accountType warehouseId createdAt updatedAt')
       .sort({ isOnline: -1, shopName: 1 })
       .lean(),
     Order.find({ orderStatus: { $in: activeOrderStatuses } })
-      .select('_id merchantId orderStatus totalAmount items createdAt userId deliveryRiderId customerDeliveryStatus deliveryMode')
-      .populate('userId', 'name phoneNumber')
-      .populate('deliveryRiderId', 'name phone')
-      .sort({ createdAt: -1 })
-      .lean(),
-    WarehouseOrder.find({ orderStatus: { $in: activeOrderStatuses } })
-      .select('_id sourceMerchantId warehouseId orderStatus totalAmount items createdAt userId deliveryRiderId fulfillmentType')
+      .select('_id merchantId involvedMerchantIds warehouseId fulfillmentSource orderStatus totalAmount items createdAt userId deliveryRiderId customerDeliveryStatus deliveryMode')
       .populate('userId', 'name phoneNumber')
       .populate('deliveryRiderId', 'name phone')
       .sort({ createdAt: -1 })
       .lean(),
   ]);
 
-  // Group active orders by merchant
+  // Group active orders by merchant (including multi-brand involvedMerchantIds)
   const ordersByMerchant = new Map();
 
   const pushOrder = (mIdStr, orderData) => {
@@ -667,12 +660,15 @@ export const getMerchantStatusOverview = asyncHandler(async (req, res) => {
     if (!ordersByMerchant.has(mIdStr)) {
       ordersByMerchant.set(mIdStr, []);
     }
-    ordersByMerchant.get(mIdStr).push(orderData);
+    const existing = ordersByMerchant.get(mIdStr);
+    if (!existing.some(e => String(e._id) === String(orderData._id))) {
+      existing.push(orderData);
+    }
   };
 
   activeOrders.forEach(o => {
-    const mIdStr = o.merchantId?.toString();
-    pushOrder(mIdStr, {
+    const isWh = o.fulfillmentSource === 'warehouse' || Boolean(o.warehouseId);
+    const payload = {
       _id: o._id,
       orderCode: `#${o._id.toString().slice(-5).toUpperCase()}`,
       orderStatus: o.orderStatus,
@@ -684,26 +680,14 @@ export const getMerchantStatusOverview = asyncHandler(async (req, res) => {
       riderPhone: o.deliveryRiderId?.phone || null,
       deliveryMode: o.deliveryMode,
       createdAt: o.createdAt,
-      isWarehouse: false
-    });
-  });
-
-  activeWarehouseOrders.forEach(wo => {
-    const mIdStr = wo.sourceMerchantId?.toString() || wo.warehouseId?.toString();
-    pushOrder(mIdStr, {
-      _id: wo._id,
-      orderCode: `#${wo._id.toString().slice(-5).toUpperCase()}`,
-      orderStatus: wo.orderStatus,
-      totalAmount: wo.totalAmount,
-      itemCount: wo.items?.length || 0,
-      customerName: wo.userId?.name || 'Customer',
-      customerPhone: wo.userId?.phoneNumber || null,
-      riderName: wo.deliveryRiderId?.name || null,
-      riderPhone: wo.deliveryRiderId?.phone || null,
-      fulfillmentType: wo.fulfillmentType,
-      createdAt: wo.createdAt,
-      isWarehouse: true
-    });
+      isWarehouse: isWh,
+      fulfillmentSource: o.fulfillmentSource || (isWh ? 'warehouse' : 'merchant'),
+    };
+    const mIds = new Set([
+      o.merchantId?.toString(),
+      ...(Array.isArray(o.involvedMerchantIds) ? o.involvedMerchantIds.map(id => id?.toString()) : []),
+    ].filter(Boolean));
+    mIds.forEach(mIdStr => pushOrder(mIdStr, payload));
   });
 
   let io = null;
@@ -744,7 +728,7 @@ export const getMerchantStatusOverview = asyncHandler(async (req, res) => {
   const onlineCount = enrichedMerchants.filter(m => m.isOnline).length;
   const offlineCount = totalMerchants - onlineCount;
   const socketConnectedCount = enrichedMerchants.filter(m => m.isSocketConnected).length;
-  const totalActiveOrders = activeOrders.length + activeWarehouseOrders.length;
+  const totalActiveOrders = activeOrders.length;
   const merchantsWithOrdersCount = enrichedMerchants.filter(m => m.activeOrdersCount > 0).length;
 
   return res.status(200).json(new ApiResponse(200, {

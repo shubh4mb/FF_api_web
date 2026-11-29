@@ -26,7 +26,6 @@ import QRCode from 'qrcode';
 import path from 'path';
 import fs from 'fs';
 import Order from '../models/order.model.js';
-import WarehouseOrder from '../models/warehouseOrder.model.js';
 import CourierOrder from '../models/courierOrder.model.js';
 
 let waSocket = null;
@@ -331,9 +330,6 @@ export async function sendOrderAlertToWhatsApp({ orderDoc, orderId, orderType = 
 
     if (!order && orderId) {
       order = await Order.findById(orderId).populate('userId', 'name phone email').lean();
-      if (!order) {
-        order = await WarehouseOrder.findById(orderId).populate('userId', 'name phone email').lean();
-      }
       if (!order) {
         order = await CourierOrder.findById(orderId).populate('userId', 'name phone email').lean();
       }

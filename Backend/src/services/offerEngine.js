@@ -135,7 +135,12 @@ export const isItemApplicable = (item, offer) => {
 // ────────────────────────────────────────
 // Check if a single offer is eligible
 // ────────────────────────────────────────
-export const validateOfferEligibility = async (offer, userId, cartContext) => {
+export const validateOfferEligibility = async (
+  offer,
+  userId,
+  cartContext,
+  { skipCartItemCheck = false } = {}
+) => {
   const now = new Date();
 
   // 1. Active + time window
@@ -170,8 +175,8 @@ export const validateOfferEligibility = async (offer, userId, cartContext) => {
     if (!firstTime) return { eligible: false, reason: 'This offer is for first-time users only' };
   }
 
-  // 5. Minimum cart value
-  if (offer.conditions?.minCartValue > 0) {
+  // 5. Minimum cart value (skip when browsing without a subtotal if subtotal is 0? Keep hint when subtotal passed)
+  if (offer.conditions?.minCartValue > 0 && (!skipCartItemCheck || (cartContext?.subtotal || 0) > 0)) {
     if ((cartContext.subtotal || 0) < offer.conditions.minCartValue) {
       return {
         eligible: false,
@@ -181,7 +186,7 @@ export const validateOfferEligibility = async (offer, userId, cartContext) => {
   }
 
   // 6. Minimum order value (vendor)
-  if (offer.conditions?.minOrderValue > 0) {
+  if (offer.conditions?.minOrderValue > 0 && (!skipCartItemCheck || cartContext?.merchantTotals)) {
     // Check merchant-specific items total
     const merchantTotal = cartContext.merchantTotals?.[offer.merchantId?.toString()] || 0;
     if (merchantTotal < offer.conditions.minOrderValue) {
@@ -192,21 +197,23 @@ export const validateOfferEligibility = async (offer, userId, cartContext) => {
     }
   }
 
-  // 7. Item-specific filters (Category, Product, Collection, Gender)
-  const hasMatchingItem = cartContext.items?.some(item => isItemApplicable(item, offer));
-  if (!hasMatchingItem) {
-    return { eligible: false, reason: 'No eligible items in cart for this offer' };
-  }
+  if (!skipCartItemCheck) {
+    // 7. Item-specific filters (Category, Product, Collection, Gender)
+    const hasMatchingItem = cartContext.items?.some(item => isItemApplicable(item, offer));
+    if (!hasMatchingItem) {
+      return { eligible: false, reason: 'No eligible items in cart for this offer' };
+    }
 
-  // 8. Merchant match (for merchant-scoped offers)
-  if (offer.scope === 'merchant' && offer.merchantId) {
-    const merchantIdStr = offer.merchantId.toString();
-    const hasItemFromMerchant = cartContext.items?.some(item => {
-      const mid = item.merchantId?._id?.toString() || item.merchantId?.toString();
-      return mid === merchantIdStr;
-    });
-    if (!hasItemFromMerchant) {
-      return { eligible: false, reason: 'No items from this store in your cart' };
+    // 8. Merchant match (for merchant-scoped offers)
+    if (offer.scope === 'merchant' && offer.merchantId) {
+      const merchantIdStr = offer.merchantId.toString();
+      const hasItemFromMerchant = cartContext.items?.some(item => {
+        const mid = item.merchantId?._id?.toString() || item.merchantId?.toString();
+        return mid === merchantIdStr;
+      });
+      if (!hasItemFromMerchant) {
+        return { eligible: false, reason: 'No items from this store in your cart' };
+      }
     }
   }
 
@@ -518,7 +525,12 @@ export const getAvailableOffersForUser = async (userId, cartContext = null, orde
   const result = [];
 
   for (const offer of offers) {
-    const validation = await validateOfferEligibility(offer, userId, cartContext || { items: [], subtotal: 0 });
+    const validation = await validateOfferEligibility(
+      offer,
+      userId,
+      cartContext || { items: [], subtotal: 0 },
+      { skipCartItemCheck: !cartContext?.items?.length }
+    );
 
     // Check order type applicability
     let applicableToOrder = true;
@@ -593,11 +605,14 @@ export const validateCouponCode = async (couponCode, userId, cartContext, orderT
 };
 
 // ────────────────────────────────────────
-// Record offer usage after order placement
+// Record offer usage after order placement (idempotent per user + offer + order)
 // ────────────────────────────────────────
 export const recordOfferUsage = async (userId, offerId, orderId, orderModel, discountApplied) => {
+  const existing = await OfferUsage.findOne({ userId, offerId, orderId }).lean();
+  if (existing) return existing;
+
   // Create usage record
-  await OfferUsage.create({
+  const usage = await OfferUsage.create({
     userId,
     offerId,
     orderId,
@@ -609,4 +624,6 @@ export const recordOfferUsage = async (userId, offerId, orderId, orderModel, dis
   await Offer.findByIdAndUpdate(offerId, {
     $inc: { currentUsage: 1 },
   });
+
+  return usage;
 };

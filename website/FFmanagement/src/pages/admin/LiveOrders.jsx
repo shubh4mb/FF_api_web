@@ -743,11 +743,24 @@ const LiveOrders = () => {
               dotBg: 'bg-slate-400',
             };
 
+            const isWhOrder = Boolean(
+              order.isWarehouseOrder ||
+              order.fulfillmentSource === 'warehouse' ||
+              order.warehouseId
+            );
+            const brandList = Array.isArray(order.involvedMerchantIds) && order.involvedMerchantIds.length > 1
+              ? order.involvedMerchantIds.map(m => m?.shopName).filter(Boolean).join(', ')
+              : null;
             const merchantName =
+              brandList ||
               order.merchantId?.shopName ||
               order.merchantDetails?.name ||
               order.warehouseId?.name ||
               'Merchant Partner';
+            const warehouseHubName =
+              order.warehouseDetails?.name ||
+              order.warehouseId?.name ||
+              null;
 
             const customerName = order.userId?.name || order.deliveryLocation?.name || 'Customer';
             const customerPhone = order.userId?.phoneNumber || order.deliveryLocation?.phone || '';
@@ -808,10 +821,10 @@ const LiveOrders = () => {
                           </button>
                         </span>
 
-                        {/* Warehouse order tag if applicable */}
-                        {order.isWarehouseOrder && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200">
-                            Warehouse Order
+                        {/* Warehouse fulfillment tag (commercial brand + fulfillment hub) */}
+                        {isWhOrder && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200">
+                            {warehouseHubName ? `Fulfilled by ${warehouseHubName}` : 'Warehouse Fulfilled'}
                           </span>
                         )}
                       </div>
@@ -996,14 +1009,26 @@ const LiveOrders = () => {
                   <div className="flex items-center gap-2">
                     <StoreIcon className="w-5 h-5 text-sky-600" />
                     <div>
-                      <div className="font-bold text-slate-900 text-base">
-                        {selectedOrder.merchantId?.shopName ||
-                          selectedOrder.merchantDetails?.name ||
-                          selectedOrder.warehouseId?.name ||
-                          'Store Partner'}
+                      <div className="font-bold text-slate-900 text-base flex items-center gap-2 flex-wrap">
+                        <span>
+                          {(Array.isArray(selectedOrder.involvedMerchantIds) && selectedOrder.involvedMerchantIds.length > 1
+                            ? selectedOrder.involvedMerchantIds.map(m => m?.shopName).filter(Boolean).join(', ')
+                            : null) ||
+                            selectedOrder.merchantId?.shopName ||
+                            selectedOrder.merchantDetails?.name ||
+                            selectedOrder.warehouseId?.name ||
+                            'Store Partner'}
+                        </span>
+                        {(selectedOrder.isWarehouseOrder || selectedOrder.fulfillmentSource === 'warehouse' || selectedOrder.warehouseId) && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200">
+                            {selectedOrder.warehouseDetails?.name || selectedOrder.warehouseId?.name
+                              ? `Fulfilled by ${selectedOrder.warehouseDetails?.name || selectedOrder.warehouseId?.name}`
+                              : 'Warehouse Fulfilled'}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500">
-                        {selectedOrder.merchantId?.phoneNumber || selectedOrder.merchantDetails?.phone || 'No phone'}
+                        {selectedOrder.merchantId?.phoneNumber || selectedOrder.merchantDetails?.phone || selectedOrder.warehouseDetails?.phone || 'No phone'}
                       </div>
                     </div>
                   </div>

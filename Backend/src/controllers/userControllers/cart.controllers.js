@@ -132,7 +132,7 @@ export const addToCart = async (req, res) => {
           size,
           quantity,
           stockQuantity: sizeObjStock,
-          merchantId: isWarehouseItem ? null : effectiveMerchantId,
+          merchantId: isWarehouseItem ? (matchedDoc.merchantId || matchedDoc.sourceMerchantId || null) : effectiveMerchantId,
           image: typeof image === 'string' ? { url: image } : image,
           source: isWarehouseItem ? 'warehouse' : 'shop',
           warehouseId: warehouseIdObj,
@@ -164,7 +164,7 @@ export const addToCart = async (req, res) => {
           size,
           quantity,
           stockQuantity: sizeObjStock,
-          merchantId: isWarehouseItem ? null : effectiveMerchantId,
+          merchantId: isWarehouseItem ? (matchedDoc.merchantId || matchedDoc.sourceMerchantId || null) : effectiveMerchantId,
           image: typeof image === 'string' ? { url: image } : image,
           source: isWarehouseItem ? 'warehouse' : 'shop',
           warehouseId: warehouseIdObj,
@@ -521,6 +521,12 @@ export const getCart = async (req, res) => {
       try {
         const merchantTotals = {};
         merchantTotals[merchantKey] = mSubtotal;
+        for (const it of enrichedItems) {
+          const itMid = it.merchantId?._id?.toString() || it.merchantId?.toString();
+          if (itMid) {
+            merchantTotals[itMid] = (merchantTotals[itMid] || 0) + (it.price || 0) * (it.quantity || 1);
+          }
+        }
         mAppliedOffers = await findBestOffers(
           userId,
           { items: enrichedItems, subtotal: mSubtotal, merchantTotals, totalDeliveryCharge: mDeliveryCharge, totalReturnCharge: mReturnCharge },

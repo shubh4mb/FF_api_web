@@ -11,7 +11,7 @@ import { creditWallet, debitWallet } from "./walletHelper.js";
 import { evaluateWeeklyIncentives, evaluateDailyIncentives } from "./incentiveEngine.js";
 
 // ── IST Offset: +5:30 ──
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 /**
  * Get the current date/time in IST.

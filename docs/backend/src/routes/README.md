@@ -7,7 +7,7 @@ controller — nothing more.
 |---|---|---|---|
 | `user.routes.js` | 713 | customer endpoints | ⚠ holds business logic inline |
 | `merchant.routes.js` | 539 | merchant endpoints | ⚠ inline logic; the earnings endpoints are written here |
-| `deliveryRider.routes.js` | 476 | rider endpoints | ⚠ inline logic; earnings + incentives written here |
+| `deliveryRider.routes.js` | 408 | rider endpoints | ⚠ inline logic; earnings + incentives written here (`/order/return-photos` moved to `orderController.js`) |
 | `admin.routes.js` | 472 | admin endpoints | ⚠ inline logic |
 | `auth.routes.js` | 235 | customer auth, OTP, Google, Apple | |
 | `courierOrder.routes.js` | 181 | courier ordering | |

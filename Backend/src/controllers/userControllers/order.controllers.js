@@ -1,5 +1,4 @@
 import Order from "../../models/order.model.js";
-import WarehouseOrder from "../../models/warehouseOrder.model.js";
 import Cart from '../../models/cart.model.js';
 import CourierOrder from "../../models/courierOrder.model.js";
 import DeliveryRider from '../../models/deliveryRider.model.js';
@@ -22,6 +21,7 @@ import { isBackendInTestMode } from "../../helperFns/testModeHelper.js";
 import mongoose from 'mongoose';
 import { findBestOffers, recordOfferUsage, validateOfferEligibility, getApplicableAmount, calculateDiscount } from '../../services/offerEngine.js';
 import Offer from '../../models/offer.model.js';
+import OfferUsage from '../../models/offerUsage.model.js';
 import Zone from "../../models/zone.model.js";
 import { inferZone } from "../../utils/zoneInfer.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
@@ -490,13 +490,11 @@ export const verifyPayment = async (req, res) => {
     /* =======================
        STEP 2: FETCH ORDER
     ======================== */
-    let order = await Order.findById(orderId).session(session);
-    let isWarehouseOrder = false;
-
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId).session(session);
-      if (order) isWarehouseOrder = true;
-    }
+    const order = await Order.findById(orderId).session(session);
+    const isWarehouseOrder = Boolean(
+      order?.fulfillmentSource === 'warehouse' ||
+      order?.warehouseId
+    );
 
     if (!order || order.razorpayOrderId !== razorpay_order_id) {
       return res.status(404).json({
@@ -543,13 +541,15 @@ export const verifyPayment = async (req, res) => {
        STEP 4: REMOVE ONLY THIS ORDER'S MERCHANT / WAREHOUSE ITEMS FROM CART
     ======================== */
     const orderMerchantId = order.merchantId?.toString();
+    const orderWarehouseId = order.warehouseId?.toString();
     const userCart = await Cart.findOne({ userId: order.userId }).session(session);
     if (userCart) {
-      const itemIdsToRemove = userCart.items
-        .filter(i => isWarehouseOrder ? (i.source === 'warehouse' || !i.merchantId) : (i.merchantId?.toString() === orderMerchantId))
-        .map(i => i._id);
+      const matchesOrder = (i) => isWarehouseOrder
+        ? (i.source === 'warehouse' && (!orderWarehouseId || !i.warehouseId || i.warehouseId.toString() === orderWarehouseId))
+        : (i.source !== 'warehouse' && i.merchantId?.toString() === orderMerchantId);
+      const itemIdsToRemove = userCart.items.filter(matchesOrder).map(i => i._id);
       if (itemIdsToRemove.length > 0) {
-        const remainingItems = userCart.items.filter(i => isWarehouseOrder ? (i.source !== 'warehouse' && i.merchantId) : (i.merchantId?.toString() !== orderMerchantId));
+        const remainingItems = userCart.items.filter(i => !matchesOrder(i));
         if (remainingItems.length === 0) {
           await Cart.updateOne(
             { userId: order.userId },
@@ -577,10 +577,11 @@ export const verifyPayment = async (req, res) => {
     ======================== */
     try {
       const io = getIO();
+      const plainOrder = order.toObject ? order.toObject() : order;
       if (isWarehouseOrder) {
-        notifyWarehouse(io, order.warehouseId, order.toObject ? order.toObject() : order);
+        notifyWarehouse(io, order.warehouseId, plainOrder);
       } else {
-        notifyMerchant(io, order.merchantId, order.toObject ? order.toObject() : order);
+        notifyMerchant(io, order.merchantId, plainOrder);
       }
     } catch (socketErr) {
       console.error("Socket notify error:", socketErr);
@@ -680,7 +681,8 @@ export const razorpayWebhook = async (req, res) => {
         // This is the Upfront Payment
         order.paymentStatus = "delivery_fee_paid";
         order.orderStatus = "placed";
-        sendOrderAlertToWhatsApp({ orderDoc: order, orderType: 'try_and_buy' }).catch((err) =>
+        const isWh = order.fulfillmentSource === 'warehouse' || Boolean(order.warehouseId);
+        sendOrderAlertToWhatsApp({ orderDoc: order, orderType: isWh ? 'warehouse' : 'try_and_buy' }).catch((err) =>
           console.error('[WhatsApp Alert] Webhook error:', err.message)
         );
       }
@@ -1012,33 +1014,53 @@ export const getOrderForUser = async (req, res) => {
 export const getAllOrders = async (req, res) => {
   try {
     const userId = req.user.userId;
-    const [orders, warehouseOrders] = await Promise.all([
-      Order.find({ userId })
-        .select('orderStatus paymentStatus refundAmount refundDetails items totalAmount customerDeliveryStatus createdAt merchantDetails deliveryCharge finalBilling deliveryRiderStatus deliveryMode isCourier')
-        .sort({ createdAt: -1 })
-        .lean(),
-      WarehouseOrder.find({ userId })
-        .select('orderStatus paymentStatus refundAmount refundDetails items totalAmount customerDeliveryStatus createdAt warehouseDetails deliveryCharge finalBilling deliveryRiderStatus fulfillmentType')
-        .sort({ createdAt: -1 })
-        .lean(),
-    ]);
+    const orders = await Order.find({ userId })
+      .populate('merchantId', 'shopName logo')
+      .populate('warehouseId', 'name code')
+      .select('orderStatus paymentStatus refundAmount refundDetails items totalAmount customerDeliveryStatus createdAt merchantId involvedMerchantIds merchantDetails warehouseId warehouseDetails fulfillmentSource deliveryCharge finalBilling deliveryRiderStatus deliveryMode isCourier')
+      .sort({ createdAt: -1 })
+      .lean();
 
-    const formattedWarehouseOrders = (warehouseOrders || []).map(wo => ({
-      ...wo,
-      isWarehouseOrder: true,
-      deliveryMode: wo.fulfillmentType === 'courier' ? 'courier' : 'try_and_buy',
-      merchantDetails: wo.warehouseDetails || { name: 'FlashFits Warehouse' },
-    }));
+    const formattedOrders = (orders || []).map((o) => {
+      const isWh = o.fulfillmentSource === 'warehouse' || Boolean(o.warehouseId);
+      const brandName = o.merchantDetails?.name || o.merchantId?.shopName;
+      const hubName = o.warehouseDetails?.name || o.warehouseId?.name || 'FlashFits Warehouse';
+      return {
+        ...o,
+        isWarehouseOrder: isWh,
+        deliveryMode: o.deliveryMode || (o.isCourier ? 'courier' : 'try_and_buy'),
+        merchantDetails: isWh
+          ? {
+              name: brandName || hubName,
+              phone: o.merchantDetails?.phone || o.warehouseDetails?.phone,
+            }
+          : (o.merchantDetails?.name ? o.merchantDetails : { name: brandName || 'Store' }),
+        warehouseDetails: isWh ? (o.warehouseDetails?.name ? o.warehouseDetails : { name: hubName }) : o.warehouseDetails,
+      };
+    });
 
-    const allOrders = [...(orders || []), ...formattedWarehouseOrders].sort(
-      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-    );
-
-    return res.status(200).json({ orders: allOrders });
+    return res.status(200).json({ orders: formattedOrders });
   } catch (error) {
     console.error("Error in getAllOrders:", error);
     return res.status(500).json({ message: 'Failed to fetch orders' });
   }
+};
+
+const buildAcceptedMerchantTotals = (order, acceptedItems, acceptedSubtotal) => {
+  const merchantTotals = {};
+  const fallbackMidStr = order.merchantId?._id
+    ? order.merchantId._id.toString()
+    : (order.merchantId?.toString() || order.sourceMerchantId?.toString() || order.warehouseId?.toString() || 'flashmart');
+  for (const item of acceptedItems) {
+    const itMid = item.merchantId?._id
+      ? item.merchantId._id.toString()
+      : (item.merchantId?.toString() || fallbackMidStr);
+    merchantTotals[itMid] = (merchantTotals[itMid] || 0) + (Number(item.price || 0) * (Number(item.quantity) || 1));
+  }
+  if (acceptedSubtotal > 0 && acceptedItems.every(i => !i.merchantId)) {
+    merchantTotals[fallbackMidStr] = acceptedSubtotal;
+  }
+  return merchantTotals;
 };
 
 export const initiateReturn = async (req, res) => {
@@ -1059,12 +1081,7 @@ export const initiateReturn = async (req, res) => {
       return res.status(400).json({ message: "Items array with tryStatus is required" });
     }
 
-    let order = await Order.findById(orderId).populate('items.productId').session(session);
-    let isWarehouseOrder = false;
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId).session(session);
-      if (order) isWarehouseOrder = true;
-    }
+    const order = await Order.findById(orderId).populate('items.productId').session(session);
     if (!order) {
       await session.abortTransaction();
       session.endSession();
@@ -1119,10 +1136,32 @@ export const initiateReturn = async (req, res) => {
 
       if (couponOffer) {
         if (!order.appliedOffers) order.appliedOffers = [];
-        order.appliedOffers = order.appliedOffers.filter(o => !o.couponCode);
+        const couponOfferIdStr = couponOffer._id.toString();
+        const alreadyOnOrder = order.appliedOffers.some(
+          o => o.offerId?.toString() === couponOfferIdStr
+        );
+        if (!alreadyOnOrder && couponOffer.maxUsagePerUser) {
+          const priorUsages = await OfferUsage.countDocuments({
+            userId,
+            offerId: couponOffer._id,
+            orderId: { $ne: order._id },
+          });
+          if (priorUsages >= couponOffer.maxUsagePerUser) {
+            await session.abortTransaction();
+            session.endSession();
+            return res.status(400).json({
+              success: false,
+              message: 'You have already used this offer',
+            });
+          }
+        }
+        order.appliedOffers = order.appliedOffers.filter(
+          o => !o.couponCode && !o.requiresCoupon && o.offerId?.toString() !== couponOfferIdStr
+        );
         order.appliedOffers.push({
           offerId: couponOffer._id,
           couponCode: couponOffer.couponCode,
+          requiresCoupon: Boolean(couponOffer.requiresCoupon),
           title: couponOffer.title,
           scope: couponOffer.scope || 'admin',
           discountType: couponOffer.discountType,
@@ -1144,9 +1183,16 @@ export const initiateReturn = async (req, res) => {
     const acceptedSubtotal = Math.round(baseAmount);
 
     if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const merchantTotals = {};
-      const midStr = order.merchantId?._id ? order.merchantId._id.toString() : (order.merchantId?.toString() || order.sourceMerchantId?.toString() || order.warehouseId?.toString() || 'flashmart');
-      merchantTotals[midStr] = acceptedSubtotal;
+      const seenOfferIds = new Set();
+      order.appliedOffers = order.appliedOffers.filter(o => {
+        const idStr = o.offerId?.toString();
+        if (!idStr) return true;
+        if (seenOfferIds.has(idStr)) return false;
+        seenOfferIds.add(idStr);
+        return true;
+      });
+
+      const merchantTotals = buildAcceptedMerchantTotals(order, acceptedItems, acceptedSubtotal);
 
       const cartContext = {
         items: acceptedItems,
@@ -1175,14 +1221,7 @@ export const initiateReturn = async (req, res) => {
               if (acceptedSubtotal > 0) {
                 const applicableAmount = getApplicableAmount(offerDoc, cartContext);
                 if (applicableAmount > 0) {
-                  let discount = calculateDiscount(offerDoc, applicableAmount);
-                  if (offerDoc.discountType === 'flat') {
-                    const initialSubtotal = order.totalAmount || 0;
-                    if (initialSubtotal > 0 && acceptedSubtotal < initialSubtotal) {
-                      const prorationRatio = Math.min(1, applicableAmount / initialSubtotal);
-                      discount = Math.min(discount, Math.round(offerDoc.discountValue * prorationRatio));
-                    }
-                  }
+                  const discount = calculateDiscount(offerDoc, applicableAmount);
                   recalculatedDiscount += discount;
                   order.appliedOffers[i].discountApplied = discount;
                 } else {
@@ -1297,22 +1336,20 @@ export const getOrderById = async (req, res) => {
       .select('-deliveryTracking -razorpayPaymentId -razorpayOrderId')
       .populate('deliveryRiderId', 'name phone location')
       .populate('merchantId', 'shopName name address phone')
+      .populate('involvedMerchantIds', 'shopName name')
+      .populate('warehouseId', 'name code address phone')
       .populate('appliedOffers.offerId')
       .lean();
 
-    if (!order) {
-      order = await WarehouseOrder.findById(cleanOrderId)
-        .select('-deliveryTracking -razorpayPaymentId -razorpayOrderId')
-        .populate('deliveryRiderId', 'name phone location')
-        .populate('warehouseId', 'name address phone')
-        .populate('appliedOffers.offerId')
-        .lean();
-
-      if (order) {
-        order.isWarehouseOrder = true;
-        if (!order.merchantDetails && order.warehouseDetails) {
-          order.merchantDetails = { name: order.warehouseDetails.name || 'FlashFits Warehouse' };
-        }
+    if (order) {
+      order.isWarehouseOrder = order.fulfillmentSource === 'warehouse' || Boolean(order.warehouseId);
+      if (order.isWarehouseOrder && !order.warehouseDetails?.name && order.warehouseId && typeof order.warehouseId === 'object') {
+        order.warehouseDetails = {
+          name: order.warehouseId.name || 'FlashFits Warehouse',
+          code: order.warehouseId.code,
+          address: order.warehouseId.address,
+          phone: order.warehouseId.phone,
+        };
       }
     }
 
@@ -1323,6 +1360,12 @@ export const getOrderById = async (req, res) => {
       order.merchantDetails = {
         name: order.merchantId.shopName || order.merchantId.name || 'Store',
         phone: order.merchantId.phone,
+      };
+    }
+    if (order.isWarehouseOrder && !order.merchantDetails?.name && order.warehouseDetails?.name) {
+      order.merchantDetails = {
+        name: order.warehouseDetails.name,
+        phone: order.warehouseDetails.phone,
       };
     }
 
@@ -1371,16 +1414,9 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
       return res.status(400).json({ message: "Items array with tryStatus is required" });
     }
 
-    let order = await Order.findOne({ _id: orderId, userId })
+    const order = await Order.findOne({ _id: orderId, userId })
       .populate("items.productId")
       .populate("merchantId");
-    let isWarehouseOrder = false;
-
-    if (!order) {
-      order = await WarehouseOrder.findOne({ _id: orderId, userId })
-        .populate("warehouseId");
-      if (order) isWarehouseOrder = true;
-    }
 
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
@@ -1441,10 +1477,30 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
 
       if (couponOffer) {
         if (!order.appliedOffers) order.appliedOffers = [];
-        order.appliedOffers = order.appliedOffers.filter(o => !o.couponCode);
+        const couponOfferIdStr = couponOffer._id.toString();
+        const alreadyOnOrder = order.appliedOffers.some(
+          o => o.offerId?.toString() === couponOfferIdStr
+        );
+        if (!alreadyOnOrder && couponOffer.maxUsagePerUser) {
+          const priorUsages = await OfferUsage.countDocuments({
+            userId,
+            offerId: couponOffer._id,
+            orderId: { $ne: order._id },
+          });
+          if (priorUsages >= couponOffer.maxUsagePerUser) {
+            return res.status(400).json({
+              success: false,
+              message: 'You have already used this offer',
+            });
+          }
+        }
+        order.appliedOffers = order.appliedOffers.filter(
+          o => !o.couponCode && !o.requiresCoupon && o.offerId?.toString() !== couponOfferIdStr
+        );
         order.appliedOffers.push({
           offerId: couponOffer._id,
           couponCode: couponOffer.couponCode,
+          requiresCoupon: Boolean(couponOffer.requiresCoupon),
           title: couponOffer.title,
           scope: couponOffer.scope || 'admin',
           discountType: couponOffer.discountType,
@@ -1463,9 +1519,16 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
     const acceptedSubtotal = acceptedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
     
     if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const merchantTotals = {};
-      const midStr = order.merchantId?._id ? order.merchantId._id.toString() : (order.merchantId?.toString() || order.sourceMerchantId?.toString() || order.warehouseId?.toString() || 'flashmart');
-      merchantTotals[midStr] = acceptedSubtotal;
+      const seenOfferIds = new Set();
+      order.appliedOffers = order.appliedOffers.filter(o => {
+        const idStr = o.offerId?.toString();
+        if (!idStr) return true;
+        if (seenOfferIds.has(idStr)) return false;
+        seenOfferIds.add(idStr);
+        return true;
+      });
+
+      const merchantTotals = buildAcceptedMerchantTotals(order, acceptedItems, acceptedSubtotal);
       
       const cartContext = {
         items: acceptedItems,
@@ -1498,15 +1561,7 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
               if (acceptedSubtotal > 0) {
                 const applicableAmount = getApplicableAmount(offerDoc, cartContext);
                 if (applicableAmount > 0) {
-                  let discount = calculateDiscount(offerDoc, applicableAmount);
-                  // Anti-Exploit: Prorate flat discounts if customer returns part of the order
-                  if (offerDoc.discountType === 'flat') {
-                    const initialSubtotal = order.totalAmount || 0;
-                    if (initialSubtotal > 0 && acceptedSubtotal < initialSubtotal) {
-                      const prorationRatio = Math.min(1, applicableAmount / initialSubtotal);
-                      discount = Math.min(discount, Math.round(offerDoc.discountValue * prorationRatio));
-                    }
-                  }
+                  const discount = calculateDiscount(offerDoc, applicableAmount);
                   recalculatedDiscount += discount;
                   order.appliedOffers[i].discountApplied = discount; // Update DB record
                 } else {
@@ -1587,6 +1642,10 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
     // If nothing is payable (e.g. ₹0 due), complete directly without Razorpay
     if (billing.totalPayable === 0) {
       order.paymentStatus = "paid";
+      order.otp = null;
+      if (!order.trialPhaseEnd && order.trialPhaseStart) {
+        order.trialPhaseEnd = new Date();
+      }
       if (!order.razorpayPaymentId) {
         order.razorpayPaymentId = `zero_due_${Date.now()}`;
       }
@@ -1618,7 +1677,17 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
 
       await order.save();
 
-      // Free rider if no returns
+      // Record offer usage idempotently for any offers applied to this order
+      if (order.appliedOffers && order.appliedOffers.length > 0) {
+        const orderModelName = order.constructor?.modelName || 'Order';
+        for (const offer of order.appliedOffers) {
+          if (offer.offerId) {
+            recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
+              console.error('Offer usage recording error in 0-due finalpayment (non-fatal):', err.message)
+            );
+          }
+        }
+      }
       if (acceptedItems.length > 0 && order.deliveryRiderId) {
         try {
           await DeliveryRider.findByIdAndUpdate(order.deliveryRiderId, {
@@ -1748,12 +1817,7 @@ export const verifyFinalPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid signature" });
     }
 
-    let order = await Order.findOne({ _id: orderId, userId }).session(session);
-    let isWarehouseOrder = false;
-    if (!order) {
-      order = await WarehouseOrder.findOne({ _id: orderId, userId }).session(session);
-      if (order) isWarehouseOrder = true;
-    }
+    const order = await Order.findOne({ _id: orderId, userId }).session(session);
     if (!order || order.razorpayOrderId !== razorpay_order_id) {
       await session.abortTransaction();
       session.endSession();
@@ -1773,6 +1837,11 @@ export const verifyFinalPayment = async (req, res) => {
     // === Mark payment done ===
     order.razorpayPaymentId = razorpay_payment_id;
     order.paymentStatus = "paid";
+    order.paymentMethod = "online";
+    order.otp = null;
+    if (!order.trialPhaseEnd && order.trialPhaseStart) {
+      order.trialPhaseEnd = new Date();
+    }
 
     const returnedItems = order.items.filter(item => item.status !== 'out_of_stock' && item.tryStatus === 'returned');
     const acceptedItems = order.items.filter(item =>
@@ -1856,6 +1925,18 @@ export const verifyFinalPayment = async (req, res) => {
     await session.commitTransaction();
     session.endSession();
 
+    // Record offer usage idempotently for any offers applied to this order
+    if (order.appliedOffers && order.appliedOffers.length > 0) {
+      const orderModelName = order.constructor?.modelName || 'Order';
+      for (const offer of order.appliedOffers) {
+        if (offer.offerId) {
+          recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
+            console.error('Offer usage recording error in verifyFinalPayment (non-fatal):', err.message)
+          );
+        }
+      }
+    }
+
     // === SETTLE WALLETS FOR MERCHANT, RIDER, ADMIN ===
     // Import dynamically to avoid circular dependencies if any
     const { settleOrder } = await import("../../helperFns/orderSettlement.js");
@@ -1921,12 +2002,7 @@ export const verifyFinalPaymentCod = async (req, res) => {
       cleanOrderId = cleanOrderId.replace(/^["']|["']$/g, '').trim();
     }
 
-    let order = await Order.findOne({ _id: cleanOrderId, userId }).session(session);
-    let isWarehouseOrder = false;
-    if (!order) {
-      order = await WarehouseOrder.findOne({ _id: cleanOrderId, userId }).session(session);
-      if (order) isWarehouseOrder = true;
-    }
+    const order = await Order.findOne({ _id: cleanOrderId, userId }).session(session);
     if (!order) {
       await session.abortTransaction();
       session.endSession();
@@ -1970,9 +2046,16 @@ export const verifyFinalPaymentCod = async (req, res) => {
     const acceptedSubtotal = acceptedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
     if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const merchantTotals = {};
-      const midStr = order.merchantId?._id ? order.merchantId._id.toString() : (order.merchantId?.toString() || order.sourceMerchantId?.toString() || order.warehouseId?.toString() || 'flashmart');
-      merchantTotals[midStr] = acceptedSubtotal;
+      const seenOfferIds = new Set();
+      order.appliedOffers = order.appliedOffers.filter(o => {
+        const idStr = o.offerId?.toString();
+        if (!idStr) return true;
+        if (seenOfferIds.has(idStr)) return false;
+        seenOfferIds.add(idStr);
+        return true;
+      });
+
+      const merchantTotals = buildAcceptedMerchantTotals(order, acceptedItems, acceptedSubtotal);
       
       const cartContext = {
         items: acceptedItems,
@@ -2004,15 +2087,7 @@ export const verifyFinalPaymentCod = async (req, res) => {
               if (acceptedSubtotal > 0) {
                 const applicableAmount = getApplicableAmount(offerDoc, cartContext);
                 if (applicableAmount > 0) {
-                  let discount = calculateDiscount(offerDoc, applicableAmount);
-                  // Anti-Exploit: Prorate flat discounts if customer returns part of the order
-                  if (offerDoc.discountType === 'flat') {
-                    const initialSubtotal = order.totalAmount || 0;
-                    if (initialSubtotal > 0 && acceptedSubtotal < initialSubtotal) {
-                      const prorationRatio = Math.min(1, applicableAmount / initialSubtotal);
-                      discount = Math.min(discount, Math.round(offerDoc.discountValue * prorationRatio));
-                    }
-                  }
+                  const discount = calculateDiscount(offerDoc, applicableAmount);
                   recalculatedDiscount += discount;
                   order.appliedOffers[i].discountApplied = discount;
                 } else {
@@ -2098,6 +2173,10 @@ export const verifyFinalPaymentCod = async (req, res) => {
     // If total payable is 0 (fully free / discounted), complete immediately
     if (billing.totalPayable === 0) {
       order.paymentStatus = "paid";
+      order.otp = null;
+      if (!order.trialPhaseEnd && order.trialPhaseStart) {
+        order.trialPhaseEnd = new Date();
+      }
       order.razorpayPaymentId = `cod_free_${Date.now()}`;
       if (allItemsAccepted) {
         order.orderStatus = "completed";
@@ -2246,10 +2325,7 @@ export const cancelOrder = async (req, res) => {
     const { orderId } = req.params;
     const userId = req.user.userId;
 
-    let order = await Order.findById(orderId);
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId);
-    }
+    const order = await Order.findById(orderId);
 
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
@@ -2307,12 +2383,7 @@ export const reportUnresponsiveRider = async (req, res) => {
     const { orderId } = req.params;
     const userId = req.user?.userId || req.user?._id || req.userId;
 
-    let order = await Order.findOne({ _id: orderId, userId });
-    let isWarehouseOrder = false;
-    if (!order) {
-      order = await WarehouseOrder.findOne({ _id: orderId, userId });
-      if (order) isWarehouseOrder = true;
-    }
+    const order = await Order.findOne({ _id: orderId, userId });
 
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });

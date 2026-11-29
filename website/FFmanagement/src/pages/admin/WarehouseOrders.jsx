@@ -240,6 +240,7 @@ const WarehouseOrders = () => {
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
                       <th className="p-4">Order ID</th>
+                      <th className="p-4">Brand</th>
                       <th className="p-4">Customer</th>
                       <th className="p-4">Fulfillment</th>
                       <th className="p-4">Total Amount</th>
@@ -248,7 +249,11 @@ const WarehouseOrders = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {orders.map((ord) => (
+                    {orders.map((ord) => {
+                      const brandNames = Array.isArray(ord.involvedMerchantIds) && ord.involvedMerchantIds.length > 0
+                        ? ord.involvedMerchantIds.map((m) => m?.shopName).filter(Boolean).join(', ')
+                        : (ord.merchantId?.shopName || ord.sourceMerchantId?.shopName || '—');
+                      return (
                       <tr
                         key={ord._id}
                         onClick={() => {
@@ -263,8 +268,11 @@ const WarehouseOrders = () => {
                           {ord._id.slice(-6).toUpperCase()}
                         </td>
                         <td className="p-4">
+                          <span className="font-medium text-slate-800">{brandNames || '—'}</span>
+                        </td>
+                        <td className="p-4">
                           <div className="font-medium text-slate-800">{ord.userId?.name || 'User'}</div>
-                          <div className="text-xs text-slate-400">{ord.userId?.phone}</div>
+                          <div className="text-xs text-slate-400">{ord.userId?.phone || ord.userId?.phoneNumber}</div>
                         </td>
                         <td className="p-4">
                           <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase ${
@@ -295,7 +303,8 @@ const WarehouseOrders = () => {
                           </span>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -311,6 +320,13 @@ const WarehouseOrders = () => {
                 <div>
                   <h3 className="font-bold text-slate-800">Order #{selectedOrder._id.slice(-6).toUpperCase()}</h3>
                   <p className="text-xs text-slate-400 font-mono">{selectedOrder._id}</p>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Brand: <span className="font-semibold">
+                      {(Array.isArray(selectedOrder.involvedMerchantIds) && selectedOrder.involvedMerchantIds.length > 0
+                        ? selectedOrder.involvedMerchantIds.map((m) => m?.shopName).filter(Boolean).join(', ')
+                        : null) || selectedOrder.merchantId?.shopName || selectedOrder.sourceMerchantId?.shopName || '—'}
+                    </span>
+                  </p>
                 </div>
                 {selectedOrder.settlementStatus === 'unsettled' && 
                   ['completed', 'delivered', 'selection_made'].includes(selectedOrder.orderStatus) && (

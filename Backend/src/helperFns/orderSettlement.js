@@ -33,7 +33,23 @@ export const settleOrder = async (order, providedSession = null) => {
         let adminDiscount = 0;
         let merchantDiscount = 0;
 
-        // 1. Calculate item splits (Revenue & Commission)
+        const defaultOwnerId = (order.merchantId?._id || order.merchantId || order.sourceMerchantId?._id || order.sourceMerchantId)?.toString() || null;
+        const merchantBuckets = new Map();
+        const ensureBucket = (mId) => {
+            if (!mId) return null;
+            if (!merchantBuckets.has(mId)) {
+                merchantBuckets.set(mId, {
+                    grossSales: 0,
+                    commissionAmount: 0,
+                    merchantPayout: 0,
+                    merchantDiscount: 0,
+                    itemsCount: 0,
+                });
+            }
+            return merchantBuckets.get(mId);
+        };
+
+        // 1. Calculate item splits (Revenue & Commission per item + per brand merchant)
         const acceptedItems = order.items.filter(
             item => item.status !== "out_of_stock" && (item.tryStatus === "accepted" || item.tryStatus === "keep" || item.tryStatus === "not-triable")
         );
@@ -41,7 +57,9 @@ export const settleOrder = async (order, providedSession = null) => {
         let defaultCommissionRate = 4;
 
         for (const item of acceptedItems) {
-            let product = await ProductFlat.findById(item.productId || item.variantId).select("categoryId subCategoryId").session(session);
+            let product = await ProductFlat.findById(item.productId || item.variantId)
+                .select("categoryId subCategoryId merchantId sourceMerchantId")
+                .session(session);
 
             let commissionPercentage = 4; // Default launch baseline is 4%
             if (product?.subCategoryId) {
@@ -65,6 +83,21 @@ export const settleOrder = async (order, providedSession = null) => {
 
             totalCommission += commissionAmount;
             totalMerchantPayout += merchantAmount;
+
+            const itemMerchantId = (
+                item.merchantId?._id ||
+                item.merchantId ||
+                product?.merchantId ||
+                product?.sourceMerchantId ||
+                defaultOwnerId
+            )?.toString();
+            const bucket = ensureBucket(itemMerchantId);
+            if (bucket) {
+                bucket.grossSales += itemTotal;
+                bucket.commissionAmount += commissionAmount;
+                bucket.merchantPayout += merchantAmount;
+                bucket.itemsCount += 1;
+            }
         }
 
         // If no accepted items, inspect subCategory of first item for rate snapshot
@@ -93,7 +126,11 @@ export const settleOrder = async (order, providedSession = null) => {
             if (offer.scope === "admin") {
                 adminDiscount += (offer.discountApplied || 0);
             } else if (offer.scope === "merchant") {
-                merchantDiscount += (offer.discountApplied || 0);
+                const disc = offer.discountApplied || 0;
+                merchantDiscount += disc;
+                const offerOwnerId = (offer.merchantId?._id || offer.merchantId || defaultOwnerId)?.toString();
+                const bucket = ensureBucket(offerOwnerId);
+                if (bucket) bucket.merchantDiscount += disc;
             }
         }
         // Cap merchant discount to total items payout (merchant cannot owe discount on 0 items sold)
@@ -137,6 +174,9 @@ export const settleOrder = async (order, providedSession = null) => {
                     const merchantDeliveryDiscount = (freeDeliveryOffer.freeReturn && hasReturns ? (deliveryFee + returnFee) : deliveryFee);
                     merchantDiscount += merchantDeliveryDiscount;
                     merchantDiscount = Math.min(merchantDiscount, totalMerchantPayout);
+                    const offerOwnerId = (freeDeliveryOffer.merchantId?._id || freeDeliveryOffer.merchantId || defaultOwnerId)?.toString();
+                    const bucket = ensureBucket(offerOwnerId);
+                    if (bucket) bucket.merchantDiscount += merchantDeliveryDiscount;
                 } else if (freeDeliveryOffer.scope === "admin") {
                     adminDiscount += (deliveryFee + returnFee);
                 }
@@ -153,7 +193,8 @@ export const settleOrder = async (order, providedSession = null) => {
         // 4. Final Payout Calculations
         const finalMerchantPayout = Math.max(0, totalMerchantPayout - merchantDiscount);
         const finalAdminPayout = totalCommission - adminDiscount;
-        const isWarehouse = Boolean(order.warehouseId || order.fulfillmentType);
+        const isWarehouse = order.fulfillmentSource === 'warehouse' || Boolean(order.warehouseId);
+        const orderModelName = order.constructor?.modelName || "Order";
 
         // Store settlement breakdown directly on order document for immutable financial auditing
         order.commissionRate = effectiveCommissionRate;
@@ -174,34 +215,51 @@ export const settleOrder = async (order, providedSession = null) => {
 
         // 5. Execute Transactions
 
-        // ── Merchant: goes into Weekly Payout ledger ──
-        const effectiveMerchantId = order.merchantId || order.sourceMerchantId;
-        if (finalMerchantPayout !== 0 && effectiveMerchantId) {
-            await addToWeeklyPayout({
-                ownerType: "merchant",
-                ownerId: effectiveMerchantId,
-                orderId: order._id,
-                orderModel: isWarehouse ? "WarehouseOrder" : "Order",
-                amount: Math.abs(finalMerchantPayout),
-                grossAmount: totalGrossSales,
-                commissionRate: effectiveCommissionRate,
-                commissionAmount: totalCommission,
-                merchantDiscount: merchantDiscount,
-                type: finalMerchantPayout > 0 ? "credit" : "debit",
-                description: finalMerchantPayout > 0
-                    ? `Payout for order #${order._id.toString().slice(-6).toUpperCase()} (${acceptedItems.length} item${acceptedItems.length === 1 ? '' : 's'} purchased)`
-                    : `Discount cost for order #${order._id.toString().slice(-6).toUpperCase()}`,
-                session,
+        // ── Merchant(s): goes into Weekly Payout ledger (supports multi-brand warehouse orders) ──
+        const Merchant = (await import("../models/merchant.model.js")).default;
+        const merchantSettlements = [];
+        for (const [mId, bucket] of merchantBuckets.entries()) {
+            const cappedBucketDiscount = Math.min(bucket.merchantDiscount, bucket.merchantPayout);
+            const bucketFinalPayout = Math.max(0, bucket.merchantPayout - cappedBucketDiscount);
+            const bucketRate = bucket.grossSales > 0
+                ? Number(((bucket.commissionAmount / bucket.grossSales) * 100).toFixed(2))
+                : effectiveCommissionRate;
+
+            merchantSettlements.push({
+                merchantId: new mongoose.Types.ObjectId(mId),
+                salesAmount: bucket.grossSales,
+                commissionRate: bucketRate,
+                commissionAmount: bucket.commissionAmount,
+                merchantDiscount: cappedBucketDiscount,
+                merchantPayout: bucketFinalPayout,
             });
 
-            // Update merchant's pending earnings balance
-            const Merchant = (await import("../models/merchant.model.js")).default;
-            await Merchant.findByIdAndUpdate(
-                effectiveMerchantId,
-                { $inc: { 'earnings.pendingBalance': finalMerchantPayout } },
-                { session }
-            );
+            if (bucketFinalPayout !== 0) {
+                await addToWeeklyPayout({
+                    ownerType: "merchant",
+                    ownerId: mId,
+                    orderId: order._id,
+                    orderModel: orderModelName,
+                    amount: Math.abs(bucketFinalPayout),
+                    grossAmount: bucket.grossSales,
+                    commissionRate: bucketRate,
+                    commissionAmount: bucket.commissionAmount,
+                    merchantDiscount: cappedBucketDiscount,
+                    type: bucketFinalPayout > 0 ? "credit" : "debit",
+                    description: bucketFinalPayout > 0
+                        ? `Payout for order #${order._id.toString().slice(-6).toUpperCase()} (${bucket.itemsCount} item${bucket.itemsCount === 1 ? '' : 's'} purchased)`
+                        : `Discount cost for order #${order._id.toString().slice(-6).toUpperCase()}`,
+                    session,
+                });
+
+                await Merchant.findByIdAndUpdate(
+                    mId,
+                    { $inc: { 'earnings.pendingBalance': bucketFinalPayout } },
+                    { session }
+                );
+            }
         }
+        order.merchantSettlements = merchantSettlements;
 
         // ── Admin: instant credit/debit (platform revenue) ──
         if (finalAdminPayout !== 0) {
@@ -290,8 +348,7 @@ export const settleOrder = async (order, providedSession = null) => {
                         phone: order.deliveryLocation?.phone || "",
                     },
                     orderId: order._id,
-                    orderModel: isWarehouse ? "WarehouseOrder" : "Order",
-                    warehouseOrderId: isWarehouse ? order._id : null,
+                    orderModel: orderModelName,
                     split: {
                         grossAmount: totalGrossSales,
                         commissionRate: effectiveCommissionRate,
@@ -329,8 +386,7 @@ export const settleOrder = async (order, providedSession = null) => {
                         phone: order.deliveryLocation?.phone || "",
                     },
                     orderId: order._id,
-                    orderModel: isWarehouse ? "WarehouseOrder" : "Order",
-                    warehouseOrderId: isWarehouse ? order._id : null,
+                    orderModel: orderModelName,
                     notes: `Delivery fee recovery collected (${order.deliveryFeeRecovery.status}) for ${isWarehouse ? 'Warehouse ' : ''}order #${order._id.toString().slice(-6).toUpperCase()}`,
                 }, session);
             }

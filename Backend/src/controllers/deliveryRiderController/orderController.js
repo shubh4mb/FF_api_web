@@ -1,5 +1,4 @@
 import Order from "../../models/order.model.js";
-import WarehouseOrder from "../../models/warehouseOrder.model.js";
 import deliveryRiderModel from "../../models/deliveryRider.model.js";
 import PendingOrder from "../../models/pendingOrders.model.js";
 import { getRiderMeta, setRiderMeta, geoAdd, setHeartbeat } from "../../helperFns/deliveryRiderFns.js";
@@ -12,39 +11,30 @@ import { heartbeatSession, addOrderToSession } from "../../helperFns/onlineSessi
 import { calculateFinalBilling } from "../../helperFns/calculateFinalBilling.js";
 import ProductFlat from "../../models/productFlat.model.js";
 import { generateColorVariantId } from "../../utils/variantAdapter.js";
+import { uploadToCloudinary } from "../../config/cloudinary.config.js";
+import {
+  cleanOrderId as normalizeOrderId,
+  isRiderAssignedToOrder,
+  getOrderTerminalGuardMessage,
+  hasTrialEnded,
+  sanitizeOrderForRider,
+  normalizeReturnPhotoMeta,
+} from "../../helperFns/riderOrderFlowHelper.js";
 
-// Universal helper to find Order or WarehouseOrder by ID
+// Universal helper to find Order by ID
 const findAnyOrderById = async (orderId) => {
   if (!orderId) return null;
   const cleanId = String(orderId).replace(/^["']|["']$/g, '').trim();
-  let order = await Order.findById(cleanId);
-  if (!order) {
-    order = await WarehouseOrder.findById(cleanId);
-  }
-  return order;
+  return Order.findById(cleanId);
 };
 
 const findAnyOrderPopulated = async (orderId) => {
   if (!orderId) return null;
   const cleanId = String(orderId).replace(/^["']|["']$/g, '').trim();
-  let order = await Order.findById(cleanId)
+  return Order.findById(cleanId)
     .populate('merchantId')
+    .populate('warehouseId', 'name code address phone manager')
     .populate('userId', 'name phoneNumber');
-  if (!order) {
-    order = await WarehouseOrder.findById(cleanId)
-      .populate('warehouseId')
-      .populate('sourceMerchantId')
-      .populate('userId', 'name phoneNumber');
-    if (order && !order.merchantId) {
-      order.merchantId = {
-        _id: order.warehouseId?._id || order.warehouseId,
-        shopName: order.warehouseDetails?.name || order.warehouseId?.name || "Warehouse Hub",
-        address: order.warehouseId?.address || order.pickupLocation,
-        phone: order.warehouseId?.phone || order.merchantDetails?.phone || null,
-      };
-    }
-  }
-  return order;
 };
 
 // Haversine formula to calculate distance between two points in meters
@@ -166,10 +156,15 @@ export const reachedPickupLocation = async (req, res) => {
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
     }
-    if (order.deliveryRiderId?.toString() !== req.riderId.toString()) {
-      console.log(order.deliveryRiderId?.toString(), req.riderId.toString());
-
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (!isRiderAssignedToOrder(order, req.riderId)) {
       return res.status(403).json({ message: 'Not authorized for this order' });
+    }
+    if (order.deliveryRiderStatus === 'at_pickup') {
+      return res.status(200).json({ message: 'Rider confirmed at pickup location', order: sanitizeOrderForRider(order) });
     }
     // Validate pickup location exists on order
     if (!order.pickupLocation?.coordinates?.length) {
@@ -220,8 +215,18 @@ export const verifyOtp = async (req, res) => {
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
-    if (String(order.otp) !== String(otp)) {
-      return res.status(400).json({ message: "Invalid OTP" });
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (order.deliveryRiderId && !isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ message: "Not authorized for this order" });
+    }
+    if (order.deliveryRiderStatus === "en_route_delivery" && order.orderStatus === "in_transit" && !order.otp) {
+      return res.status(200).json({ message: "OTP verified successfully", order: sanitizeOrderForRider(order) });
+    }
+    if (!otp || String(order.otp) !== String(otp).trim()) {
+      return res.status(400).json({ message: "Invalid pickup OTP. Please verify the 4-digit code with the store." });
     }
     console.log(order, "order");
 
@@ -262,11 +267,12 @@ export const reachedCustomerLocation = async (req, res) => {
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
-    console.log(order, "ssssss");
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
 
-    console.log(order.deliveryRiderId, req.riderId, "asdfasdf");
-
-    if (order.deliveryRiderId?.toString() !== req.riderId.toString()) {
+    if (!isRiderAssignedToOrder(order, req.riderId)) {
       return res.status(403).json({ message: "Not authorized for this order" });
     }
 
@@ -302,12 +308,27 @@ export const reachedCustomerLocation = async (req, res) => {
 export const handOutProducts = async (req, res) => {
   const { orderId, otp } = req.body;
   try {
-    const cleanOrderId = orderId ? String(orderId).replace(/^["']|["']$/g, '').trim() : '';
+    const cleanOrderId = normalizeOrderId(orderId);
     const order = await findAnyOrderById(cleanOrderId);
     if (!order) return res.status(404).json({ message: "Order not found" });
 
-    if (String(order.otp) !== String(otp)) {
-      return res.status(400).json({ message: "Invalid OTP" });
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (order.deliveryRiderId && !isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ message: "Not authorized for this order" });
+    }
+
+    if (order.orderStatus === "try_phase" && order.trialPhaseStart) {
+      return res.status(200).json({
+        message: "Trial period already started",
+        order: sanitizeOrderForRider(order),
+      });
+    }
+
+    if (!otp || String(order.otp) !== String(otp).trim()) {
+      return res.status(400).json({ message: "Invalid customer handover OTP. Please check the 4-digit code with the customer." });
     }
 
     // Update order status and set trial phase details
@@ -343,7 +364,10 @@ export const handOutProducts = async (req, res) => {
       req.io.to(cleanUserId).emit('trialPhaseStart', trialPayload);
     }
 
-    return res.status(200).json({ message: "Order status updated" });
+    return res.status(200).json({
+      message: "Order status updated",
+      order: sanitizeOrderForRider(order),
+    });
   } catch (error) {
     console.error("Error updating order status:", error);
     return res.status(500).json({ message: "Error updating order status" });
@@ -352,13 +376,26 @@ export const handOutProducts = async (req, res) => {
 export const endTrialPhase = async (req, res) => {
   const { orderId, otp } = req.body;
   try {
-    const cleanOrderId = orderId ? String(orderId).replace(/^["']|["']$/g, '').trim() : '';
+    const cleanOrderId = normalizeOrderId(orderId);
     const order = await findAnyOrderById(cleanOrderId);
     if (!order) return res.status(404).json({ message: "Order not found" });
 
-    if (order.orderStatus === "completed" || order.orderStatus === "cancelled") {
-      return res.status(400).json({
-        message: `Order is already ${order.orderStatus}`
+    const terminalMsg = getOrderTerminalGuardMessage(order, { allowCompleted: true });
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (order.deliveryRiderId && !isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ message: "Not authorized for this order" });
+    }
+
+    if (order.orderStatus === "completed" || hasTrialEnded(order)) {
+      return res.status(200).json({
+        message: "Trial phase already ended. Order state refreshed.",
+        trialAlreadyEnded: true,
+        trialPhaseDurationMinutes: order.trialPhaseDuration || 0,
+        overtimePenalty: order.overtimePenalty || 0,
+        finalBilling: order.finalBilling,
+        order: sanitizeOrderForRider(order),
       });
     }
 
@@ -386,7 +423,7 @@ export const endTrialPhase = async (req, res) => {
 
     // Overtime penalty: ₹2/min over 10 mins (waived if freeWaiting or freeDelivery offer applied)
     const hasFreeDeliveryOffer = Boolean(order.appliedOffers?.some(o => o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeDelivery = (order.deliveryCharge === 0 || order.originalDeliveryCharge === 0) && (!order.appliedOffers || !order.appliedOffers.some(o => o.freeDelivery !== undefined));
+    const isInherentlyFreeDelivery = order.deliveryCharge === 0 || order.originalDeliveryCharge === 0;
     const hasFreeDelivery = hasFreeDeliveryOffer || isInherentlyFreeDelivery;
     const hasFreeReturn = Boolean(
       hasFreeDelivery ||
@@ -394,13 +431,22 @@ export const endTrialPhase = async (req, res) => {
       order.returnCharge === 0 ||
       order.originalReturnCharge === 0
     );
-    const hasFreeWaiting = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeWaiting));
+    const hasFreeWaiting = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeWaiting || o.freeDelivery || o.type === 'FREE_DELIVERY'));
 
     let overtimePenalty = 0;
     if (!hasFreeWaiting && durationMinutes > 10) {
       overtimePenalty = (durationMinutes - 10) * 2;
     }
     order.overtimePenalty = overtimePenalty;
+
+    const acceptedSubtotal = (order.items || [])
+      .filter(i => i.status !== 'out_of_stock' && (i.tryStatus === 'accepted' || i.tryStatus === 'keep' || i.tryStatus === 'not-triable'))
+      .reduce((sum, i) => sum + (Number(i.price || 0) * (Number(i.quantity) || 1)), 0);
+    const hasSelectionMade = (order.items || []).some(i => ['accepted', 'keep', 'returned', 'return', 'not-triable'].includes(i.tryStatus));
+    const appliedOfferDiscount = (order.appliedOffers || []).reduce((sum, o) => sum + (Number(o.discountApplied) || 0), 0);
+    const discountToApply = (order.appliedOffers && order.appliedOffers.length > 0)
+      ? (hasSelectionMade ? Math.min(appliedOfferDiscount, acceptedSubtotal) : appliedOfferDiscount)
+      : (order.finalBilling?.discount || 0);
 
     // Recalculate billing with overtime penalty
     const billing = calculateFinalBilling({
@@ -410,7 +456,7 @@ export const endTrialPhase = async (req, res) => {
       deliveryTip: order.finalBilling?.deliveryTip || 0,
       trialPhaseStart: order.trialPhaseStart,
       trialPhaseEnd: order.trialPhaseEnd,
-      discountToApply: order.finalBilling?.discount || 0,
+      discountToApply,
       freeWaiting: hasFreeWaiting,
       freeDelivery: hasFreeDelivery,
       freeReturn: hasFreeReturn,
@@ -517,7 +563,11 @@ export const reachedReturnMerchant = async (req, res) => {
     if (!order) {
       return res.status(404).json({ message: "Order not found" });
     }
-    if (order.deliveryRiderId?.toString() !== req.riderId.toString()) {
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (!isRiderAssignedToOrder(order, req.riderId)) {
       return res.status(403).json({ message: "Not authorized for this order" });
     }
 
@@ -564,11 +614,37 @@ export const verifyMerchantReturnOtp= async (req, res) => {
 
     const order = await findAnyOrderById(orderId);
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (String(order.otp) !== String(otp)) return res.status(400).json({ message: "Invalid OTP" });
+
+    const terminalMsg = getOrderTerminalGuardMessage(order, { allowCompleted: true });
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (order.deliveryRiderId && !isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ message: "Not authorized for this order" });
+    }
+    if (order.orderStatus === "completed" || order.deliveryRiderStatus === "completed") {
+      return res.status(200).json({
+        message: "Return OTP verified. Order complete.",
+        order: sanitizeOrderForRider(order),
+      });
+    }
+    if (!otp || String(order.otp) !== String(otp).trim()) {
+      return res.status(400).json({ message: "Invalid return OTP. Please verify the 4-digit code with the merchant." });
+    }
 
     order.deliveryRiderStatus = "completed";
     order.orderStatus = "completed";
     order.otp = null; // Clear OTP after use
+
+    // Safety net: ensure order is settled before emitting & returning so rider receives settlementBreakdown/waitingTimeCharge
+    if (order.settlementStatus !== "settled") {
+      try {
+        const { settleOrder } = await import("../../helperFns/orderSettlement.js");
+        await settleOrder(order);
+      } catch (settleErr) {
+        console.error("Settlement error in verifyMerchantReturnOtp (non-fatal):", settleErr);
+      }
+    }
 
     await order.save();
     emitOrderUpdate(req.io, orderId, order);
@@ -617,15 +693,7 @@ export const verifyMerchantReturnOtp= async (req, res) => {
       }
     }
 
-    // Safety net: ensure order is settled if not yet settled (e.g., all items returned)
-    if (order.settlementStatus !== "settled") {
-      try {
-        const { settleOrder } = await import("../../helperFns/orderSettlement.js");
-        settleOrder(order).catch(err => console.error("Settlement error in verifyMerchantReturnOtp:", err));
-      } catch (settleErr) {
-        console.error("Error importing settleOrder in verifyMerchantReturnOtp:", settleErr);
-      }
-    }
+    // (Settlement already ensured above)
 
     // 📱 Rider notification: "Return verified, you're done!"
     notifyOrderEvent("rider", "return_complete", {
@@ -639,7 +707,10 @@ export const verifyMerchantReturnOtp= async (req, res) => {
       orderId: order._id,
     });
 
-    res.status(200).json({ message: "Return OTP verified. Order complete." });
+    res.status(200).json({
+      message: "Return OTP verified. Order complete.",
+      order: sanitizeOrderForRider(order),
+    });
   } catch (error) {
     console.error("Error in verifyOtpOnReturn:", error);
     res.status(500).json({ message: "❌ " + error.message });
@@ -728,41 +799,55 @@ export const getActiveOrder = async (req, res) => {
       return res.status(404).json({ message: "Rider not found" });
     }
 
-    // Try finding by currentOrderId
+    const terminalStatuses = ["completed", "cancelled", "rejected", "returned"];
     let order = null;
+    let hadStaleCurrentOrder = false;
+
     if (rider.currentOrderId) {
-      order = await findAnyOrderPopulated(rider.currentOrderId);
+      const candidate = await findAnyOrderPopulated(rider.currentOrderId);
+      if (candidate && !terminalStatuses.includes(candidate.orderStatus) && candidate.deliveryRiderStatus !== "cancelled") {
+        order = candidate;
+      } else {
+        hadStaleCurrentOrder = true;
+      }
     }
 
     // Fallback: search for any active order assigned to this rider
     if (!order) {
       order = await Order.findOne({
         deliveryRiderId: riderId,
-        orderStatus: { $nin: ["completed", "cancelled", "returned"] },
-      }).populate("merchantId").populate('userId', 'name phoneNumber');
+        orderStatus: { $nin: terminalStatuses },
+        deliveryRiderStatus: { $ne: "cancelled" },
+      })
+        .populate("merchantId")
+        .populate("warehouseId", "name code address phone manager")
+        .populate('userId', 'name phoneNumber');
+    }
 
-      if (!order) {
-        order = await WarehouseOrder.findOne({
-          deliveryRiderId: riderId,
-          orderStatus: { $nin: ["completed", "cancelled", "returned"] },
-        }).populate("warehouseId").populate("sourceMerchantId").populate('userId', 'name phoneNumber');
-        if (order && !order.merchantId) {
-          order.merchantId = {
-            _id: order.warehouseId?._id || order.warehouseId,
-            shopName: order.warehouseDetails?.name || order.warehouseId?.name || "Warehouse Hub",
-            address: order.warehouseId?.address || order.pickupLocation,
-            phone: order.warehouseId?.phone || order.merchantDetails?.phone || null,
-          };
-        }
+    // Self-heal stale rider.currentOrderId & Redis meta when no active order exists
+    if (!order && (hadStaleCurrentOrder || rider.currentOrderId)) {
+      await deliveryRiderModel.findByIdAndUpdate(riderId, {
+        currentOrderId: null,
+        isBusy: false,
+        isAvailable: true,
+      });
+      try {
+        const meta = await getRiderMeta(riderId.toString());
+        await setRiderMeta(riderId.toString(), meta?.zoneId || 'global', {
+          isBusy: "false",
+          assignedOrderId: "",
+        });
+      } catch (redisErr) {
+        console.error("Redis meta self-heal error in getActiveOrder:", redisErr);
       }
+    } else if (order && (!rider.currentOrderId || rider.currentOrderId.toString() !== order._id.toString())) {
+      await deliveryRiderModel.findByIdAndUpdate(riderId, {
+        currentOrderId: order._id,
+        isBusy: true,
+      });
     }
 
-    // Filter out completed/cancelled ones that might be stuck in currentOrderId
-    if (order && ["completed", "cancelled", "returned"].includes(order.orderStatus)) {
-      order = null;
-    }
-
-    return res.status(200).json({ success: true, order });
+    return res.status(200).json({ success: true, order: sanitizeOrderForRider(order) });
   } catch (error) {
     console.error("Error in getActiveOrder:", error);
     return res.status(500).json({ message: "Error fetching active order" });
@@ -924,14 +1009,34 @@ export const confirmCashCollection = async (req, res) => {
     const order = await findAnyOrderById(cleanOrderId);
     if (!order) return res.status(404).json({ message: "Order not found" });
 
+    const terminalMsg = getOrderTerminalGuardMessage(order, { allowCompleted: true });
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+
     // Validate rider is assigned to this order
-    if (order.deliveryRiderId?.toString() !== riderId) {
+    if (!isRiderAssignedToOrder(order, riderId)) {
       return res.status(403).json({ message: "You are not assigned to this order" });
+    }
+
+    // Idempotent guard: never double-deduct stock or overwrite online payment if already paid
+    if (order.paymentStatus === "paid") {
+      const existingReturns = (order.items || []).some((i) => i.status !== "out_of_stock" && i.tryStatus === "returned");
+      return res.status(200).json({
+        success: true,
+        message: "Order payment is already recorded.",
+        order: sanitizeOrderForRider(order),
+        hasReturns: existingReturns,
+      });
     }
 
     // Mark payment status as paid
     order.paymentStatus = "paid";
     order.paymentMethod = "cod";
+    order.otp = null;
+    if (!order.trialPhaseEnd && order.trialPhaseStart) {
+      order.trialPhaseEnd = new Date();
+    }
     if (!order.razorpayPaymentId) {
       order.razorpayPaymentId = `cod_cash_${Date.now()}`;
     }
@@ -1043,11 +1148,91 @@ export const confirmCashCollection = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Cash collection confirmed. Order marked as paid.",
-      order,
+      order: sanitizeOrderForRider(order),
       hasReturns,
     });
   } catch (error) {
     console.error("Error in confirmCashCollection:", error);
     return res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+/**
+ * Upload return evidence photos (single-item or batch multi-item) to Cloudinary.
+ */
+export const uploadReturnPhotos = async (req, res) => {
+  try {
+    const cleanOrderId = normalizeOrderId(req.body?.orderId);
+    if (!cleanOrderId) {
+      return res.status(400).json({ message: "orderId is required" });
+    }
+
+    const order = await findAnyOrderById(cleanOrderId);
+    if (!order) return res.status(404).json({ message: "Order not found" });
+
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (!isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ message: "Not authorized for this order" });
+    }
+
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ message: "No photos uploaded. Please capture or select at least one photo." });
+    }
+
+    const photoMeta = normalizeReturnPhotoMeta(req.body, req.files.length);
+    const uploadedPhotos = [];
+
+    for (let i = 0; i < req.files.length; i++) {
+      const file = req.files[i];
+      const meta = photoMeta[i] || { itemId: null, caption: "general" };
+      const result = await uploadToCloudinary(file.buffer, {
+        folder: `flashfits/returns/${cleanOrderId}`,
+        resource_type: "image",
+      });
+
+      const photo = {
+        url: result.secure_url,
+        public_id: result.public_id,
+        itemId: meta.itemId,
+        caption: meta.caption,
+        uploadedAt: new Date(),
+      };
+
+      if (!order.returnPhotos) {
+        order.returnPhotos = [];
+      }
+      order.returnPhotos.push(photo);
+      uploadedPhotos.push(photo);
+    }
+
+    order.photoVerified = true;
+    await order.save();
+
+    const io = req.io || getIO();
+    if (io) {
+      emitOrderUpdate(io, cleanOrderId, order);
+      const photoPayload = {
+        orderId: cleanOrderId,
+        photoVerified: true,
+        returnPhotos: order.returnPhotos,
+      };
+      io.to(cleanOrderId).emit("photoVerified", photoPayload);
+      if (order.deliveryRiderId) {
+        io.to(`rider:${order.deliveryRiderId.toString()}`).emit("photoVerified", photoPayload);
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `${uploadedPhotos.length} photo(s) uploaded for return evidence.`,
+      photos: uploadedPhotos,
+      order: sanitizeOrderForRider(order),
+    });
+  } catch (err) {
+    console.error("Return photo upload error:", err);
+    return res.status(500).json({ message: err?.message || "Photo upload failed. Please try again." });
   }
 };

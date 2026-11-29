@@ -3,14 +3,28 @@ import mongoose from "mongoose";
 const CourierOrderSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   merchantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Merchant', required: true },
+  involvedMerchantIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Merchant' }],
   merchantDetails: {
     name: { type: String, default: null },
     phone: { type: String, default: null },
   },
+  fulfillmentSource: {
+    type: String,
+    enum: ['merchant', 'warehouse'],
+    default: 'merchant',
+    index: true,
+  },
+  warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null, index: true },
+  warehouseDetails: {
+    name: { type: String, default: null },
+    code: { type: String, default: null },
+  },
   items: [
     {
       productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+      warehouseProductId: { type: mongoose.Schema.Types.Mixed, default: null },
       variantId: { type: mongoose.Schema.Types.ObjectId },
+      merchantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Merchant', default: null },
       name: String,
       quantity: Number,
       price: Number,

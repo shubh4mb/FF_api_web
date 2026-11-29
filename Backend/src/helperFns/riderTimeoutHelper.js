@@ -9,7 +9,6 @@
  */
 
 import Order from "../models/order.model.js";
-import WarehouseOrder from "../models/warehouseOrder.model.js";
 import PendingOrder from "../models/pendingOrders.model.js";
 import deliveryRiderModel from "../models/deliveryRider.model.js";
 import { setRiderMeta, getRiderMeta } from "./deliveryRiderFns.js";
@@ -37,11 +36,8 @@ export function startRiderTimeout(orderId, riderId, zoneId) {
         try {
             activeTimeouts.delete(cleanId);
 
-            // Check if the rider actually accepted in the meantime (check Order & WarehouseOrder)
-            let order = await Order.findById(cleanId);
-            if (!order) {
-                order = await WarehouseOrder.findById(cleanId);
-            }
+            // Check if the rider actually accepted in the meantime
+            const order = await Order.findById(cleanId);
             if (!order) return;
 
             // If the order is assigned to this rider, they accepted — do NOT timeout

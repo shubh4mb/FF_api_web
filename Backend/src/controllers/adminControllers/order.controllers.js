@@ -1,5 +1,5 @@
 import Order from "../../models/order.model.js";
-import WarehouseOrder from "../../models/warehouseOrder.model.js";
+import CourierOrder from "../../models/courierOrder.model.js";
 import DeliveryRider from "../../models/deliveryRider.model.js";
 import PendingOrder from "../../models/pendingOrders.model.js";
 import Merchant from "../../models/merchant.model.js";
@@ -10,40 +10,27 @@ import { emitOrderUpdate } from "../../sockets/order.socket.js";
 import { emitWarehouseOrderUpdate } from "../../sockets/warehouseOrder.socket.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
+import { getDayStartIST, IST_OFFSET_MS } from "../../helperFns/weeklyPayoutHelper.js";
 
 /**
  * Get all orders with a pending cancellation request from a merchant or warehouse
  */
 export const getCancellationRequests = async (req, res) => {
   try {
-    const [orders, warehouseOrders] = await Promise.all([
-      Order.find({ cancellationRequest: 'pending' })
-        .populate('merchantId', 'shopName')
-        .populate('userId', 'name phone')
-        .sort({ updatedAt: -1 })
-        .lean(),
-      WarehouseOrder.find({ cancellationRequest: 'pending' })
-        .populate('warehouseId', 'name code')
-        .populate('sourceMerchantId', 'shopName')
-        .populate('userId', 'name phone')
-        .sort({ updatedAt: -1 })
-        .lean(),
-    ]);
+    const orders = await Order.find({ cancellationRequest: 'pending' })
+      .populate('merchantId', 'shopName')
+      .populate('warehouseId', 'name code')
+      .populate('involvedMerchantIds', 'shopName')
+      .populate('userId', 'name phone phoneNumber')
+      .sort({ updatedAt: -1 })
+      .lean();
 
-    const formattedWarehouseOrders = warehouseOrders.map(wo => ({
-      ...wo,
-      isWarehouseOrder: true,
-      merchantId: {
-        _id: wo.warehouseId?._id || wo.sourceMerchantId?._id,
-        shopName: wo.warehouseId?.name || wo.sourceMerchantId?.shopName || 'Warehouse',
-      },
+    const formatted = orders.map(o => ({
+      ...o,
+      isWarehouseOrder: o.fulfillmentSource === 'warehouse' || Boolean(o.warehouseId),
     }));
 
-    const allRequests = [...orders, ...formattedWarehouseOrders].sort(
-      (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)
-    );
-
-    return res.status(200).json({ success: true, orders: allRequests });
+    return res.status(200).json({ success: true, orders: formatted });
   } catch (error) {
     console.error("Get Cancellation Requests Error:", error);
     return res.status(500).json({ success: false, message: "Server error" });
@@ -58,17 +45,14 @@ export const adminCancelOrder = async (req, res) => {
   const { action } = req.body; // 'approve' or 'reject'
 
   try {
-    let order = await Order.findById(orderId);
-    let isWarehouseOrder = false;
-
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId);
-      if (order) isWarehouseOrder = true;
-    }
-
+    const order = await Order.findById(orderId);
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
+
+    const isWarehouseOrder =
+      order.fulfillmentSource === 'warehouse' ||
+      Boolean(order.warehouseId);
 
     if (action === 'reject') {
       order.cancellationRequest = 'rejected';
@@ -86,7 +70,7 @@ export const adminCancelOrder = async (req, res) => {
 
       const io = getIO();
       emitOrderUpdate(io, orderId, order);
-      if (isWarehouseOrder) {
+      if (isWarehouseOrder && order.warehouseId) {
         emitWarehouseOrderUpdate(io, order.warehouseId, orderId, order);
       }
 
@@ -126,37 +110,21 @@ export const adminCancelOrder = async (req, res) => {
  */
 export const getUnresponsiveRiderReports = async (req, res) => {
   try {
-    const [orders, warehouseOrders] = await Promise.all([
-      Order.find({ 'riderUnresponsiveReport.status': 'pending' })
-        .populate('merchantId', 'shopName')
-        .populate('userId', 'name phone')
-        .populate('deliveryRiderId', 'name phone')
-        .sort({ 'riderUnresponsiveReport.reportedAt': -1 })
-        .lean(),
-      WarehouseOrder.find({ 'riderUnresponsiveReport.status': 'pending' })
-        .populate('warehouseId', 'name code')
-        .populate('userId', 'name phone')
-        .populate('deliveryRiderId', 'name phone')
-        .sort({ 'riderUnresponsiveReport.reportedAt': -1 })
-        .lean(),
-    ]);
+    const orders = await Order.find({ 'riderUnresponsiveReport.status': 'pending' })
+      .populate('merchantId', 'shopName')
+      .populate('warehouseId', 'name code')
+      .populate('involvedMerchantIds', 'shopName')
+      .populate('userId', 'name phone phoneNumber')
+      .populate('deliveryRiderId', 'name phone')
+      .sort({ 'riderUnresponsiveReport.reportedAt': -1 })
+      .lean();
 
-    const formattedWarehouseOrders = warehouseOrders.map(wo => ({
-      ...wo,
-      isWarehouseOrder: true,
-      merchantId: {
-        _id: wo.warehouseId?._id,
-        shopName: wo.warehouseId?.name || 'Warehouse',
-      },
+    const formatted = orders.map(o => ({
+      ...o,
+      isWarehouseOrder: o.fulfillmentSource === 'warehouse' || Boolean(o.warehouseId),
     }));
 
-    const allReports = [...orders, ...formattedWarehouseOrders].sort(
-      (a, b) =>
-        new Date(b.riderUnresponsiveReport?.reportedAt || b.updatedAt) -
-        new Date(a.riderUnresponsiveReport?.reportedAt || a.updatedAt)
-    );
-
-    return res.status(200).json({ success: true, orders: allReports });
+    return res.status(200).json({ success: true, orders: formatted });
   } catch (error) {
     console.error("Get Unresponsive Rider Reports Error:", error);
     return res.status(500).json({ success: false, message: "Server error" });
@@ -171,13 +139,7 @@ export const resolveUnresponsiveRider = async (req, res) => {
   const { action } = req.body; // 'dismiss' or 'cancel_order'
 
   try {
-    let order = await Order.findById(orderId);
-    let isWarehouseOrder = false;
-
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId);
-      if (order) isWarehouseOrder = true;
-    }
+    const order = await Order.findById(orderId);
 
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
@@ -226,16 +188,16 @@ export const resolveUnresponsiveRider = async (req, res) => {
 
 /**
  * GET /admin/orders
- * Master query for all orders across all merchants with socket-synced stats.
+ * Master query for all orders across all merchants & warehouse hubs with socket-synced stats.
  * Supports filtering by merchantId, status, date, search, pagination.
  */
 export const getAllAdminOrders = async (req, res) => {
   try {
-    const { merchantId, status, search, page = 1, limit = 50, date } = req.query;
+    const { merchantId, status, search, limit = 50, date } = req.query;
 
     const query = {};
     if (merchantId && merchantId !== 'all') {
-      query.merchantId = merchantId;
+      query.$or = [{ merchantId }, { involvedMerchantIds: merchantId }, { warehouseId: merchantId }];
     }
     if (status && status !== 'all') {
       if (status.includes(',')) {
@@ -246,51 +208,27 @@ export const getAllAdminOrders = async (req, res) => {
     }
 
     if (date) {
-      const startOfDay = new Date(date);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(date);
-      endOfDay.setHours(23, 59, 59, 999);
+      const startOfDay = getDayStartIST(new Date(date));
+      const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000 - 1);
       query.createdAt = { $gte: startOfDay, $lte: endOfDay };
     }
 
     const limitNum = Math.min(Math.max(parseInt(limit) || 50, 1), 200);
 
-    const [orders, warehouseOrders] = await Promise.all([
-      Order.find(query)
-        .populate('merchantId', 'shopName phoneNumber address logo fulfillmentType isOnline')
-        .populate('userId', 'name phoneNumber email')
-        .populate('deliveryRiderId', 'name phone currentStatus')
-        .sort({ createdAt: -1 })
-        .limit(limitNum)
-        .lean(),
-      WarehouseOrder.find(query)
-        .populate('warehouseId', 'name code address phone')
-        .populate('sourceMerchantId', 'shopName phoneNumber address logo')
-        .populate('userId', 'name phoneNumber email')
-        .populate('deliveryRiderId', 'name phone currentStatus')
-        .sort({ createdAt: -1 })
-        .limit(limitNum)
-        .lean(),
-    ]);
+    const rawOrders = await Order.find(query)
+      .populate('merchantId', 'shopName phoneNumber address logo fulfillmentType isOnline')
+      .populate('involvedMerchantIds', 'shopName phoneNumber')
+      .populate('warehouseId', 'name code address phone')
+      .populate('userId', 'name phoneNumber email')
+      .populate('deliveryRiderId', 'name phone currentStatus')
+      .sort({ createdAt: -1 })
+      .limit(limitNum)
+      .lean();
 
-    const formattedWarehouseOrders = warehouseOrders.map(wo => ({
-      ...wo,
-      isWarehouseOrder: true,
-      merchantId: wo.sourceMerchantId || {
-        _id: wo.warehouseId?._id,
-        shopName: wo.warehouseId?.name || 'Warehouse Hub',
-        phoneNumber: wo.warehouseId?.phone,
-        address: wo.warehouseId?.address,
-      },
-      merchantDetails: wo.merchantDetails?.name ? wo.merchantDetails : {
-        name: wo.warehouseId?.name || wo.sourceMerchantId?.shopName || 'Warehouse Hub',
-        phone: wo.warehouseId?.phone || wo.sourceMerchantId?.phoneNumber,
-      }
+    let combined = rawOrders.map(o => ({
+      ...o,
+      isWarehouseOrder: o.fulfillmentSource === 'warehouse' || Boolean(o.warehouseId),
     }));
-
-    let combined = [...orders, ...formattedWarehouseOrders].sort(
-      (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-    );
 
     if (search && search.trim()) {
       const s = search.trim().toLowerCase();
@@ -300,16 +238,24 @@ export const getAllAdminOrders = async (req, res) => {
         const custName = (o.userId?.name || o.deliveryLocation?.name || '').toLowerCase();
         const custPhone = (o.userId?.phoneNumber || o.deliveryLocation?.phone || '').toLowerCase();
         const merchName = (o.merchantId?.shopName || o.merchantDetails?.name || '').toLowerCase();
+        const warehouseName = (o.warehouseId?.name || o.warehouseDetails?.name || '').toLowerCase();
         const itemNames = (o.items || []).map(i => (i.name || '').toLowerCase()).join(' ');
-        return idStr.includes(s) || shortId.includes(s) || custName.includes(s) || custPhone.includes(s) || merchName.includes(s) || itemNames.includes(s);
+        return (
+          idStr.includes(s) ||
+          shortId.includes(s) ||
+          custName.includes(s) ||
+          custPhone.includes(s) ||
+          merchName.includes(s) ||
+          warehouseName.includes(s) ||
+          itemNames.includes(s)
+        );
       });
     }
 
     const finalOrders = combined.slice(0, limitNum);
 
-    // Compute live stats for today
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // Compute live stats for today (IST)
+    const today = getDayStartIST();
 
     const [todayCount, placedCount, preparingCount, inTransitCount, completedTodayCount] = await Promise.all([
       Order.countDocuments({ createdAt: { $gte: today } }),
@@ -339,26 +285,33 @@ export const getAllAdminOrders = async (req, res) => {
 
 /**
  * GET /admin/orders/:orderId
- * Get comprehensive order detail by ID (from Order or WarehouseOrder)
+ * Get comprehensive order detail by ID (unified Order or CourierOrder)
  */
 export const getAdminOrderDetail = async (req, res) => {
   try {
     const { orderId } = req.params;
     let order = await Order.findById(orderId)
       .populate('merchantId', 'shopName phoneNumber address logo fulfillmentType isOnline')
+      .populate('involvedMerchantIds', 'shopName phoneNumber')
+      .populate('warehouseId', 'name code address phone')
       .populate('userId', 'name phoneNumber email')
       .populate('deliveryRiderId', 'name phone currentStatus')
       .lean();
 
+    if (order) {
+      order.isWarehouseOrder = order.fulfillmentSource === 'warehouse' || Boolean(order.warehouseId);
+    }
+
     if (!order) {
-      order = await WarehouseOrder.findById(orderId)
+      order = await CourierOrder.findById(orderId)
+        .populate('merchantId', 'shopName phoneNumber address logo')
+        .populate('involvedMerchantIds', 'shopName phoneNumber')
         .populate('warehouseId', 'name code address phone')
-        .populate('sourceMerchantId', 'shopName phoneNumber address logo')
         .populate('userId', 'name phoneNumber email')
-        .populate('deliveryRiderId', 'name phone currentStatus')
         .lean();
       if (order) {
-        order.isWarehouseOrder = true;
+        order.isWarehouseOrder = order.fulfillmentSource === 'warehouse' || Boolean(order.warehouseId);
+        order.fulfillmentType = 'courier';
       }
     }
 

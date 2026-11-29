@@ -1,6 +1,5 @@
 import mongoose from 'mongoose';
 import Order from '../models/order.model.js';
-import WarehouseOrder from '../models/warehouseOrder.model.js';
 import ProductFlat from '../models/productFlat.model.js';
 import DeliveryRider from '../models/deliveryRider.model.js';
 import PendingOrder from '../models/pendingOrders.model.js';
@@ -18,7 +17,7 @@ import { logAuditEvent } from '../utils/auditLogger.js';
  * Universal order cancellation and resource cleanup pipeline.
  *
  * Handles:
- *  1. Polymorphic Order / WarehouseOrder lookup
+ *  1. Order lookup
  *  2. Terminal state verification
  *  3. Status mutation (cancelled / rejected)
  *  4. Inventory un-reservation in ProductFlat
@@ -47,18 +46,15 @@ export const cancelAndCleanupOrder = async ({
   session = null,
 }) => {
   try {
-    // 1. Polymorphic Lookup
-    let order = await Order.findById(orderId).session(session);
-    let isWarehouseOrder = false;
-
-    if (!order) {
-      order = await WarehouseOrder.findById(orderId).session(session);
-      if (order) isWarehouseOrder = true;
-    }
-
+    // 1. Order Lookup
+    const order = await Order.findById(orderId).session(session);
     if (!order) {
       return { success: false, error: 'Order not found', statusCode: 404 };
     }
+
+    const isWarehouseOrder =
+      order.fulfillmentSource === 'warehouse' ||
+      Boolean(order.warehouseId);
 
     // 2. Terminal State Validation
     const irreversibleStatuses = ['completed', 'delivered', 'returned'];
@@ -141,7 +137,6 @@ export const cancelAndCleanupOrder = async ({
         // Auto-record debit in Unified Transaction Ledger
         try {
           const { recordTransaction } = await import("./transactionHelper.js");
-          const isWarehouse = Boolean(order.warehouseId || order.fulfillmentType);
           const refundTxn = await recordTransaction({
             amount: refundAmount,
             type: "debit",
@@ -157,8 +152,7 @@ export const cancelAndCleanupOrder = async ({
               phone: order.deliveryLocation?.phone || "",
             },
             orderId: order._id,
-            orderModel: isWarehouse ? "WarehouseOrder" : "Order",
-            warehouseOrderId: isWarehouse ? order._id : null,
+            orderModel: "Order",
             notes: refundDescription,
           }, session);
 
@@ -281,7 +275,7 @@ export const cancelAndCleanupOrder = async ({
           }
         }
 
-        if (isWarehouseOrder) {
+        if (isWarehouseOrder && order.warehouseId) {
           await emitWarehouseOrderUpdate(io, order.warehouseId, orderIdStr, order);
           io.to(`warehouse:${order.warehouseId}`).emit('orderCancelled', {
             orderId: orderIdStr,
@@ -294,6 +288,20 @@ export const cancelAndCleanupOrder = async ({
             order.warehouseId,
             `Order #${orderIdStr.slice(-5).toUpperCase()} was ${action}.`
           );
+          // Also notify involved brand merchants so their read-only order list updates in real time
+          const brandMids = new Set([
+            order.merchantId ? (order.merchantId._id || order.merchantId).toString() : null,
+            ...(Array.isArray(order.involvedMerchantIds) ? order.involvedMerchantIds.map(id => (id._id || id).toString()) : []),
+          ].filter(Boolean));
+          for (const bMid of brandMids) {
+            io.to(`merchant:${bMid}`).emit('orderCancelled', {
+              orderId: orderIdStr,
+              reason,
+              cancelledBy,
+              fulfillmentSource: 'warehouse',
+              order,
+            });
+          }
         } else if (order.merchantId) {
           const merchantIdStr = (order.merchantId._id || order.merchantId).toString();
           io.to(`merchant:${merchantIdStr}`).emit('orderCancelled', {

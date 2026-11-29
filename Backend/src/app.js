@@ -20,6 +20,7 @@ import { allowedOrigins } from './config/cors.js';
 import { getIO } from './config/socket.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './config/swagger.js';
+import { resolveDownloadUrl } from './helperFns/downloadRedirect.js';
 
 const app = express();
 
@@ -168,6 +169,12 @@ app.use('/api/courier', courierOrderRoutes);
 app.use('/api/cron', cronRoutes);
 app.use('/api/map', mapRoutes);
 
+
+app.get('/download', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Vary', 'User-Agent');
+  return res.redirect(302, resolveDownloadUrl(req.get('user-agent')));
+});
 
 app.get('/', (req, res) => {
   res.send('Backend is working!');

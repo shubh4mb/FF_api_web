@@ -1,5 +1,4 @@
 import Order from "../models/order.model.js";
-import WarehouseOrder from "../models/warehouseOrder.model.js";
 import ProductFlat from "../models/productFlat.model.js";
 
 /**
@@ -10,20 +9,11 @@ export async function sweepAbandonedPendingOrders() {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000);
 
   try {
-    const [staleOrders, staleWhOrders] = await Promise.all([
-      Order.find({
-        orderStatus: "pending",
-        paymentStatus: "pending",
-        createdAt: { $lt: cutoff },
-      }),
-      WarehouseOrder.find({
-        orderStatus: "pending",
-        paymentStatus: "pending",
-        createdAt: { $lt: cutoff },
-      }),
-    ]);
-
-    const allStale = [...staleOrders, ...staleWhOrders];
+    const allStale = await Order.find({
+      orderStatus: "pending",
+      paymentStatus: "pending",
+      createdAt: { $lt: cutoff },
+    });
     if (allStale.length === 0) return;
 
     console.log(`[Order Sweep] Found ${allStale.length} abandoned pending order(s) to release.`);
