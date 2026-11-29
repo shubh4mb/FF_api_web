@@ -116,8 +116,9 @@ Ranked, with detail in `DESIGN.md` §7:
 
 1. **Socket.IO has no authentication, and its order payload leaks the OTPs** — `docs/security-findings.md`
    S1, S8, S9, S10. Do not add a socket handler that trusts `handshake.query`, and see *Sockets — hard rules* above.
-2. **The kept-items offer recalculation is duplicated 3× and missing from the rider settlement path** — an
-   active money leak. `docs/reports/coupons-and-offers.md` B1/C4.
+2. **The kept-items offer recalculation is duplicated 3×, and the rider path only *caps* the discount instead of
+   recomputing it** (a 20% offer on a ₹500 keep still gives ₹300 off). `docs/reports/coupons-and-offers.md` B1/C4;
+   `docs/reports/review-2026-11-29-order-unification.md` R4.
 3. **Single-instance only.** `@socket.io/redis-adapter` is installed but not wired; the payout cron and the
    Telegram/WhatsApp clients init in-process. A second instance breaks sockets and double-runs payouts.
 4. **`io.emit` is monkey-patched** in `index.js` to trigger rider matching from an event-name prefix.
