@@ -119,7 +119,7 @@ filters. Never a device-local date string. Period presets (`this_week`, `last_mo
 
 | Caller | HTTP | Socket.IO |
 |---|---|---|
-| Customer | JWT, `jwtAuth.js` | **currently unauthenticated — see [security-findings.md S1](../security-findings.md)** |
+| Customer | JWT, `jwtAuth.js` | **currently unauthenticated — see [security-findings.md S1](../security-findings.md)**; and the order payload leaks OTPs to every room — **S8** |
 | Merchant | JWT, `authMiddlewareMerchant` | same |
 | Rider | JWT, `authMiddlewareRider` | same |
 | Admin | JWT, `adminAuth.middleware.js` | same |

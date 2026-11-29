@@ -1,10 +1,13 @@
 # Security findings — FlashFits backend
 
-**Last Updated:** 2026-11-21
+**Last Updated:** 2026-11-29
 **Status:** findings from a read of the current `dev2` branch. Nothing has been changed.
+**S8–S12 added 2026-11-29** from a review of the order-unification change (`4970460..ae20910`, 50 files).
+Full review, including what that change did *well*: [reports/review-2026-11-29-order-unification.md](reports/review-2026-11-29-order-unification.md).
 **Context:** found while documenting the ecosystem. Raised here rather than silently worked around.
 
-Ordered by severity. S1 is the one to act on before the next release.
+Ordered by severity. S1 is the one to act on before the next release. **S8 should ship with S1**: authenticating
+the sockets does not stop an *authenticated* merchant, rider or admin from receiving data they should not see.
 
 ---
 
@@ -215,6 +218,12 @@ Concerns, in order:
   does, it needs removing from history, not just from `HEAD`.
 - They obscure the actual entrypoint for anyone new (or any agent) reading the repo.
 
+**Added 2026-11-29 — `Backend/seedFree100Offer.js`.** Reads `MONGODB_URI` from whatever `.env` is present, **deletes**
+any offer with code `FREE100`, then creates a **public, admin-funded, ₹100-off coupon with no minimum, no per-user
+limit, no total limit and a 10-year expiry.** It is a test fixture, but run against production it is an unlimited
+giveaway that every customer can see in the coupon list — and S2 means the limits would not hold even if set.
+Move it to `scripts/`, make it refuse a non-local URI unless `--confirm-production` is passed, or delete it.
+
 **Fix:** move operational scripts to `Backend/scripts/` (which already exists) with a `README` saying what each
 does and which are destructive; delete the scratch files; verify the backup directory for PII and purge from
 git history if present; confirm `.gitignore` covers future backups.
@@ -229,14 +238,159 @@ or route it through the `pino` logger already in the dependency list.
 
 ---
 
+## 🔴 S8 — Socket order updates send the OTP and every brand's items to every room
+
+**Impact:** the one-time codes that prove a rider is physically at the store and at the customer's door are
+broadcast to the rider, to every merchant on the order and to every admin socket. A rider who has the codes
+can confirm pickup and handover without going to either place. Separately, on a multi-brand warehouse order each
+brand receives the **other brands' items and prices**.
+
+**This is independent of S1.** Fixing socket authentication does not fix it: the recipients are legitimate.
+
+### Verified by running the code
+
+`emitOrderUpdate` ([`sockets/order.socket.js`](../Backend/src/sockets/order.socket.js)) was run against a recording
+stand-in for `io` with a two-brand warehouse order (Brand A shirt ₹800, Brand B jeans ₹1,500, OTP `4821`):
+
+```
+merchant:<brand A>      items=["Brand A shirt","Brand B jeans"]  otp=4821  billing=2300
+merchant:<brand B>      items=["Brand A shirt","Brand B jeans"]  otp=4821  billing=2300
+rider:<rider>           items=["Brand A shirt","Brand B jeans"]  otp=4821  billing=2300
+riderSocket:<rider>     items=["Brand A shirt","Brand B jeans"]  otp=4821  billing=2300
+admin:orders / admin    items=["Brand A shirt","Brand B jeans"]  otp=4821  billing=2300
+```
+
+One `payload` object is built once and sent to ten rooms unchanged.
+
+### Why this is a contradiction, not just a gap
+
+The same change introduced the correct policy for HTTP and then did not apply it to sockets:
+
+| Layer | What it does |
+|---|---|
+| HTTP, rider | `sanitizeOrderForRider()` — comment: *"Strip sensitive OTP before sending order documents back to rider clients"* |
+| HTTP, merchant list | `enrichOrderForMerchantView()` — deletes `otp` for brands on warehouse orders, and filters `items` to the requesting brand on multi-brand orders |
+| **Socket** | `emitOrderUpdate()` — `otp: order.otp`, `items: order.items`, to everyone |
+
+The order has **one `otp` field reused for three different codes**:
+
+| Set at | Held by | Entered by | Where it is checked |
+|---|---|---|---|
+| order packed | the store / warehouse operator | the rider, at pickup | `verifyOtp` — *"verify the 4-digit code with the store"* |
+| rider reaches the customer (`orderController.js:291`) | the customer | the rider, at handover | `handOutProducts` — *"check the code with the customer"* |
+| return handed back (`orderController.js:343`) | the merchant | the rider, on return | `verifyMerchantReturnOtp` |
+
+At every stage the socket sends the code the rider is supposed to obtain from someone else.
+
+### What the diff changed for the worse
+
+1. **More recipients.** `involvedMerchantIds` fan-out — every brand on the order gets the whole payload.
+2. **A new unconditional rider path.** `rider:{id}` and `riderSocket:{id}` now always receive it ("so rider stays
+   synced even if order room join lagged"). Riders were already in the order room, so they already received the
+   OTP; this makes it deterministic.
+3. **More fields:** `appliedOffers`, `returnPhotos`, `paymentMethod`, `originalDeliveryCharge`,
+   `originalReturnCharge`, `involvedMerchantIds`.
+
+### Fix
+
+Build **one projection per audience** instead of one shared payload, and reuse the HTTP policy helpers so the two
+layers cannot drift: `projectOrderFor(audience, order, recipientId)`.
+
+| Audience | `otp` | `items` |
+|---|---|---|
+| customer | handover code only, once the rider is at the door | all |
+| rider | **never** | all (needed for the delivery) |
+| the brand merchant | pickup code only, and only for orders they operate | **only their own brand's** |
+| warehouse operator | pickup code | all |
+| admin | only if support needs it, and only after S1 | all |
+
+**Who reads `otp` from a payload today (checked 2026-11-29), so the fix does not break a screen:**
+
+| Client | Reads it? | Verdict |
+|---|---|---|
+| **Rider app** (`FlashFits-Delivery-App`) | passes `payload.otp` to `resolveStep()`, which **never uses it**; every other OTP in the app is something the rider *types in* | **safe to remove entirely** |
+| Customer app (`order-tracking.tsx:2522`) | displays it — this is the handover code | keep, but only to the customer, only at handover |
+| Merchant web (`OrderManagement.tsx`, `WarehouseOrderManagement.tsx`) and `MerchantApp` | displays the pickup code so the merchant can read it to the rider | keep, only for the operating merchant / warehouse |
+| Admin panel (`LiveOrders.jsx:908,1049`) | displays it for support | a **decision**: keep for support, or drop. If kept, S1 must land first — today any anonymous socket gets it |
+
+Smallest safe first step, before the per-audience work: **delete `otp` from the shared payload and send it
+only on a dedicated `orderOtp` event to the room that holds it**, and filter `items` per brand in the
+`involvedMerchantIds` loop. A test should assert that no room other than the holder ever receives `otp`.
+
+---
+
+## 🟠 S9 — Rider rooms are still joined by claiming an id, and the rider payload grew
+
+Same root cause as S1, recorded separately because this change made the rider side materially more valuable
+to an attacker. [`sockets/deliveryRider.socket.js`](../Backend/src/sockets/deliveryRider.socket.js):
+
+- `socket.handshake.query.riderId` pre-joins `rider:{id}`, `riderSocket:{id}` and the bare id — **no token check**.
+- `registerRider` takes `riderId` from the event payload and, for **any** id that exists:
+  sets that rider `isAvailable: true`, **overwrites their `socketId` in Redis meta**, then replays their active order.
+- The replayed `riderPayload` now also carries `shopPhone`, `paymentMethod`, `returnPhotos`, `appliedOffers`,
+  `overtimePenalty` and `waitingTimeCharge`, on top of `customerName`, `customerPhone` and the delivery address.
+
+So knowing a rider's id (it appears in other payloads — `deliveryRiderDetails`) is enough to read their current
+customer's name, phone and address, to receive their order offers, and to flip them available.
+*Established by reading the handlers; not executed.*
+
+**Fix:** part of S1's `io.use()` — derive `riderId` from the verified JWT and ignore the claimed one. Nothing in
+these handlers should accept an identity from `handshake.query` or an event body.
+
+Related and minor: `isAssignedOrOffered = deliveryRiderId === riderIdStr || keepOrder === fullOrder._id.toString()`
+is always true, because `fullOrder` was fetched *by* `keepOrder`. It protects nothing.
+
+---
+
+## 🟠 S10 — `notifyWarehouse` emits the raw order document to merchant rooms
+
+[`sockets/warehouseOrder.socket.js`](../Backend/src/sockets/warehouseOrder.socket.js) re-emits its argument
+unchanged as `newWarehouseSale` and `orderUpdate` to each involved merchant. All five callers pass the **entire**
+`order.toObject()` (`userControllers/order.controllers.js:582`, `userControllers/warehouseOrder.controllers.js:394,
+633, 725`, `helperFns/orderCancellationHelper.js:286`): customer id, full delivery address and phone, payment ids,
+`otp`, billing. Before this change one merchant room got it; now every brand does.
+
+**Fix:** same projection as S8 — never emit a document, emit a purpose-built event.
+
+---
+
+## 🟡 S11 — Four rider endpoints skip the ownership check on unassigned orders
+
+`verifyOtp`, `handOutProducts`, `endTrialPhase` and `verifyMerchantReturnOtp` check ownership as
+
+```js
+if (order.deliveryRiderId && !isRiderAssignedToOrder(order, req.riderId)) → 403
+```
+
+so an order with **no rider assigned passes for any authenticated rider**. `reachedPickupLocation`,
+`reachedCustomerLocation`, `uploadReturnPhotos` and `confirmCashCollection` use the strict form. For `verifyOtp`
+the OTP must still match, which is why this is not higher — but with S8 the OTP is in the broadcast.
+This change *improved* things: `verifyOtp`, `handOutProducts` and `endTrialPhase` had **no ownership check at
+all** before it. **Fix:** drop the `order.deliveryRiderId &&` guard; an unassigned order should be a 403, not a pass.
+
+---
+
+## 🟡 S12 — The map tile proxy is unauthenticated, keyed, and now open to any origin
+
+[`routes/map.routes.js`](../Backend/src/routes/map.routes.js), mounted at `/api/map` with no auth, appends the
+server's `CARTO_BASEMAP_KEY` to every upstream request. This change adds `Access-Control-Allow-Origin: *` and
+`Cross-Origin-Resource-Policy: cross-origin`, which removes the browser-side barrier to hotlinking, so any website
+can serve FlashFits' tiles on FlashFits' CARTO quota. Same family as S5.
+**Fix:** restrict to the known app origins and the WebView case explicitly, add a rate limit, and consider a
+signed short-lived tile token.
+
+---
+
 ## Suggested order
 
 | # | Finding | Why |
 |---|---|---|
-| 1 | **S1** socket auth | unauthenticated PII access, live, today |
+| 1 | **S1** socket auth, with **S9** | unauthenticated PII access, live, today |
+| 1b | **S8**, **S10** per-audience socket payloads | the OTP handshakes are bypassable by their own participants; ships with S1 |
 | 2 | **S6** verify the committed DB backup for PII | if it contains customer data, nothing else is more urgent |
 | 3 | **S2** offer indexes + atomic claims + `selectedOffers` validation | exploitable for free orders |
 | 4 | **S5** socket CORS | one line, ships with S1 |
 | 5 | **S3** Redis adapter + cron gating | blocks scaling; do before you need to scale |
 | 6 | **S4** explicit matcher calls | reliability |
 | 7 | **S7**, rest of **S6** | hygiene |
+| 8 | **S11**, **S12** | small, independent |
