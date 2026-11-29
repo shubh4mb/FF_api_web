@@ -1053,3 +1053,26 @@ restating**: it described client-supplied `selectedOffers` as a way to stack arb
 `selectOffer` writes exactly one, so the real defect is the opposite — S2 above, where selecting one offer
 drops everything else. The over-stacking risk only returns if another writer ever puts more than one entry
 in `cart.selectedOffers`.
+
+---
+
+## 10. What changed upstream since this report (2026-11-29)
+
+Re-checked against `dev2` after the other developer's commits `4970460..ae20910`. Status of the items above:
+
+| Item | Status |
+|---|---|
+| **B1** rider path uses the stale full-cart discount | **Partly fixed.** `endTrialPhase` now caps the discount at the kept subtotal. It does **not** recompute: a 20% offer on a ₹500 keep still gives ₹300 off (customer pays ₹200, should pay ₹400). [review R4](review-2026-11-29-order-unification.md) |
+| **B6** `recordOfferUsage` not idempotent | **Partly fixed.** Now `findOne` then `create`, so a sequential retry is safe. Still check-then-write with no unique index on `(userId, offerId, orderId)`, so two concurrent calls double-count (B4/B5 untouched) |
+| **B3**, **B7**–**B13**, **S1**–**S5** (stacking, selection collapse, dead `priority`, free-delivery classification, merchant exclusivity) | **Unchanged.** `findBestOffers`' selection logic was not touched |
+| `validateOfferEligibility` | Gained a `skipCartItemCheck` option so the Offers screen can browse without a cart. Sound; tested |
+| Tests | `offerEngine.test.js` (3 suites) covers pure calculations, the new option and `recordOfferUsage` idempotency. **Nothing tests `findBestOffers`' stacking** |
+| `endTrialPhase` | Hard-wires the free-delivery → free-waiting bundling in a third place ([offer-use-cases.md](offer-use-cases.md) Case 16.1) |
+
+**New and verified: the stacking section of the other developer's own document is wrong in one case.**
+`COUPON_AND_OFFER_SYSTEM_EXPLAINED.md` §4 says multiple admin offers never stack. Running the real engine, two admin
+offers (one with free delivery) plus one store offer stack to ₹1,000 off a ₹1,000 cart. See
+[offer-use-cases.md](offer-use-cases.md) "Stacking: two models" for the output and the smallest fix.
+
+**Product-side:** `Backend/seedFree100Offer.js` creates an unlimited, public, ten-year ₹100 coupon and deletes any
+existing offer with the same code. Treat it as S6 in [security-findings.md](../security-findings.md).

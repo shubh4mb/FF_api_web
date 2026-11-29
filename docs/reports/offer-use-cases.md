@@ -1,6 +1,6 @@
 # Offers and coupons: every case, and what should happen
 
-**Last Updated:** 2026-11-22
+**Last Updated:** 2026-11-29
 **Status:** decision document. Nothing has been built. Written for the FlashFits partners to decide on.
 **Companion:** [coupons-and-offers.md](coupons-and-offers.md) is the engineering report — the bugs, the
 engine internals, the code references. This file is the business view: the situations a real customer hits,
@@ -14,12 +14,68 @@ what happens today, and what I recommend.
 |---|---|
 | **Offer** | applies automatically when the basket qualifies. No code. |
 | **Coupon** | the customer types or taps a code. |
-| **One at a time** | only one discount applies. We show the best one; the customer may swap it for another. |
+| **One at a time** | only one discount applies. We show the best one; the customer may swap it for another. **⚠ under revision on 2026-11-29 — see "Stacking: two models" below** |
 | **Maximum discount** | hard ceiling of **60% of the basket**, stored in `appConfig` so it changes without a release. |
 | **Who pays** | a merchant's offer comes out of the merchant's share; a FlashFits offer comes out of the FlashFits commission. Never the other way round. |
 | **Free delivery** | admin can grant delivery, return and waiting separately. Merchants get one "free delivery" switch that means all three. |
 
 Everything below is what those six lines do **not** yet answer.
+
+---
+
+## Stacking: two models on the table (added 2026-11-29)
+
+The "one at a time" row above was agreed first. Since then the other developer's
+[`COUPON_AND_OFFER_SYSTEM_EXPLAINED.md`](../../COUPON_AND_OFFER_SYSTEM_EXPLAINED.md) §4 (dated 24 Nov) and a
+later discussion point to a different rule. Both are recorded here until you decide; **neither is final.**
+
+| | **Model A — one at a time** | **Model B — one per scope** |
+|---|---|---|
+| Money-off offers on one order | **1** | **1 FlashFits (admin) + 1 store (merchant)** |
+| Same scope together (2 admin, or 2 merchant) | no | **no** |
+| Different scopes together | no — the best one wins | **yes** |
+| Delivery benefit | its own slot | its own slot |
+| Total ceiling | 60% of the basket | 60% of the basket |
+| Matches the other developer's document | no | **yes** |
+| Matches what the engine mostly does today | no | **yes** (selection paths B and C) |
+
+**Why Model B is attractive — and it is not just that it matches the code.** Your attribution rule is *"a store's
+offer is deducted from the store's share, FlashFits' from FlashFits'."* Under Model A, when a store's ₹240 offer
+beats FlashFits' ₹200 offer, FlashFits' campaign is silently **not used** and the customer never sees it. Under
+Model B both apply and **each funder pays exactly its own offer** — the rule needs no special handling.
+
+**What Model B reopens.**
+
+1. **The stacking maths.** Admin 50% + store 40% on ₹1,000 is ₹900 off, 90%. The 60% ceiling stops that, but
+   it raises two questions the "one at a time" model had made moot:
+   - *Additive or sequential?* **Recommend additive, each computed on the original price.** Then a store's offer
+     costs the store the same whether or not FlashFits is also running one. Sequential would make each funder's
+     cost depend on the other's offer — the opposite of your attribution rule — and additive is what the engine
+     already does.
+   - *When the ceiling bites, whose offer is trimmed?* **Recommend pro-rata**: both offers scale down together,
+     so each funder pays its proportional share of the trimmed total. (New question Q8.)
+2. **Merchant "exclusive" matters again.** Under Model A it was nearly meaningless. Under Model B an exclusive
+   store offer would knock out the FlashFits offer, so the case for removing it from the merchant form (Case 9)
+   becomes **stronger**, not weaker.
+3. **"Same scope never stacks" is not true in the engine today.** Verified 2026-11-29 by running the real
+   `findBestOffers` on a ₹1,000 cart with two admin offers (one carrying free delivery) and one store offer, all
+   flags at their defaults:
+
+   ```
+   [admin   ] ADMIN-A  flat ₹300                   -₹300
+   [merchant] STORE-C  20% off (merchant)          -₹200
+   [admin   ] ADMIN-B  flat ₹500 + free delivery   -₹500  + free delivery/return/waiting
+   admin offers applied together: 2     raw ₹1000 -> customer pays ₹0 for the goods
+   ```
+
+   The other developer's document says this cannot happen. The cause is the free-delivery classification
+   (S4 in [coupons-and-offers.md](coupons-and-offers.md) §9.5): an offer that carries free delivery is moved to
+   the delivery pool and stacked **on top of** the discount contest. So **Model B is the right rule and the
+   engine does not enforce it** — the same fix serves both models.
+
+**Smallest change that makes Model B true:** classify an offer by whether it has a money discount (not by the
+`freeDelivery` flag), keep one winner per scope, add the 60% ceiling from `appConfig`, and make "choose a
+different offer" replace only the slot it belongs to (today it collapses everything — S2).
 
 ---
 
@@ -98,7 +154,7 @@ with no warning. (`selectOffer` wipes everything else.)
 **Today:** entering a code clears the selection, and the coupon can then stack with an offer from the
 *other* side — coupon + store offer together.
 
-**Recommendation:** treat a coupon as **a competitor in the same single slot**, not an extra. The code
+**Under Model A:** treat a coupon as **a competitor in the same single slot**, not an extra. The code
 either beats the current offer or it does not:
 
 - `FLASH150` (₹150) vs the ₹240 store offer → **"NIKE20 already saves you ₹90 more. Keep it?"** with the
@@ -106,8 +162,21 @@ either beats the current offer or it does not:
 - A ₹300 coupon → applies, replacing the store offer, and we say so.
 
 This keeps one rule — *best single discount, customer may override* — instead of two rules that interact.
-**This does change today's behaviour**, where a coupon can genuinely be added on top. It is the price of
-"one at a time", and it is worth confirming you want it.
+**This does change today's behaviour**, where a coupon can genuinely be added on top.
+
+**Under Model B (one per scope):** a coupon is simply an offer *of its own scope*, so it competes **only inside
+that scope**:
+
+| What is applied | Customer enters | Result |
+|---|---|---|
+| store offer ₹240 | a **FlashFits** coupon ₹150 | **both apply** — different scopes. ₹390 off |
+| store offer ₹240 | a **store** coupon ₹300 | the coupon replaces the store offer (same scope, higher) |
+| store offer ₹240 | a **store** coupon ₹150 | *"NIKE20 already saves you ₹90 more. Keep it?"* |
+| FlashFits offer ₹200 | a FlashFits coupon ₹150 | *"Keep the ₹200 offer?"* — same scope, one wins |
+
+This is what the engine's coupon path (B) already does — a coupon plus the best offer from the *other* scope — so
+**under Model B Case 4 needs no behaviour change**, only the swap prompts. The decision you described ("he said
+that we can allow stacking if it is from different scopes") is this table.
 
 ---
 
@@ -193,6 +262,18 @@ items, so the store and FlashFits absorb a discount earned on goods that came ba
 - Kept ₹500 no longer meets the ₹999 minimum → **the offer falls away**, and the customer pays ₹500.
 - Kept ₹1,100 → offer still qualifies, ₹300 comes off.
 - A percentage offer recalculates against the kept value.
+
+**Update 2026-11-29 — the rider path now caps the discount; it still does not recompute it.** The other
+developer's `endTrialPhase` uses `Math.min(appliedOfferDiscount, acceptedSubtotal)`, so the discount can no longer
+exceed what was kept. Run through the real billing function, a customer who keeps ₹500 of a ₹1,500 cart:
+
+| Offer | The cap gives | Customer pays | Should pay |
+|---|---|---|---|
+| 20% off (₹300 on ₹1,500) | ₹300 | ₹200 | **₹400** — 20% of the ₹500 kept |
+| Flat ₹300, minimum ₹999 | ₹300 | ₹200 | ₹500 — *if you confirm the minimum is re-tested* |
+
+The percentage row is wrong under any decision about minimums; the second row waits on your confirmation as
+agreed. Details: [review-2026-11-29-order-unification.md](review-2026-11-29-order-unification.md) R4.
 
 The customer must be told this at the door, before they choose — **"Keeping only this item means the ₹300
 offer no longer applies."** Finding that out on the final bill is how you get a dispute.
@@ -332,6 +413,11 @@ delivery, but we still charge for waiting" cannot express it: the checkboxes exi
 engine overrides them. The same expansion runs again on the final result
 (`freeReturn: winningOffers.some(o => o.freeReturn || o.freeDelivery)`).
 
+**Update 2026-11-29: it is now hardcoded in a third place.** The rider's `endTrialPhase` was changed to
+`hasFreeWaiting = … appliedOffers.some(o => o.freeWaiting || o.freeDelivery || o.type === 'FREE_DELIVERY')`, so even
+if the engine is fixed to keep the three flags separate, the rider endpoint will still waive the waiting charge for
+any free-delivery offer. Fixing Case 16 means changing **both** lines in `offerEngine.js` **and** this one.
+
 **The bundling the merchants want is currently hardcoded for everyone.** Making the rule real means the
 expansion becomes **merchant-only**: a merchant's single switch expands to all three at the point the offer
 is saved, and the engine then reads the three flags literally for everybody.
@@ -390,6 +476,9 @@ scheduled together.
 | Q5 | Does `priority` decide within a **10% band**, or get dropped? | 14 | Keep it, 10% band, admin form only |
 | Q6 | If a Try & Buy customer keeps too little to qualify, does the offer **fall away**? | 8 | Yes, and tell them at the door before they choose |
 | Q7 | Does an **admin** delivery benefit take the slot over a merchant's, regardless of value? | 16 | Yes — otherwise FlashFits campaigns are funded by merchants |
+| **Q0** | **Model A (one at a time) or Model B (one per scope)?** Everything below depends on this | stacking section | **B** — matches the other developer's document and your attribution rule; the engine needs the S4 fix either way |
+| Q8 | *(Model B only)* When the 60% ceiling bites, whose offer is trimmed? | stacking section | Pro-rata — both scale down, each funder pays its share |
+| Q9 | *(Model B only)* Additive on the original price, or sequential? | stacking section | Additive — keeps each funder's cost independent of the other offer |
 
 ### Where each case stands
 
@@ -397,7 +486,7 @@ scheduled together.
 |---|---|
 | Delivery granularity — admin picks, merchant bundles (16) | **Decided.** Engine does not implement it yet (16.1) |
 | 60% ceiling in `appConfig` | **Decided** |
-| One money-off at a time, best shown, customer may swap | **Decided** |
+| One money-off at a time, best shown, customer may swap | **Decided first — now being revisited against Model B** (see Q0) |
 | Coupon competes rather than adds (4) | Leaning yes, **not final** |
 | Try & Buy keeps re-test the offer (8) | Agreed in principle, **awaiting confirmation** |
 | Everything else (Q1–Q7) | **Open** |
