@@ -7,10 +7,10 @@ Request handlers, grouped by caller role. A controller translates HTTP ↔ domai
 |---|---|---|
 | `userControllers/` | 18 | auth, address, cart, courierCart, home, product, merchant, collection, offer, order, courierOrder, warehouseOrder, warehouseProduct, review, wishlist, recentlyViewed, banner, referral |
 | `merchantController/` | 12 | auth, merchant, product, warehouseProduct, order, warehouseOrder, offer, payment, analytics, operator, returnIssue, zipCover |
-| `adminControllers/` | 27 | dashboard, merchant, product, category, brand, attribute, collection, banner, titleBanner, offer, order, finance, payout, transaction, incentive, zone, hub, warehouse, warehouseOrder, warehouseProduct, returnIssue, moderation, notification, auditLog, appConfig, cart, lead |
+| `adminControllers/` | 28 | dashboard, merchant, product, category, brand, attribute, collection, banner, titleBanner, offer, order, finance, payout, transaction, incentive, zone, hub, warehouse, warehouseOrder, warehouseProduct, returnIssue, moderation, notification, auditLog, appConfig, cart, lead, ota |
 | `deliveryRiderController/` | 3 | auth, order, session |
 | `adminController/` (singular) | 1 | zipCover — **a naming inconsistency**; use the plural folder |
-| root | 4 | `auth.controllers.js`, `adminAuth.controllers.js`, `googleAuth.controllers.js`, `appleAuth.controllers.js` |
+| root | 5 | `auth.controllers.js`, `adminAuth.controllers.js`, `googleAuth.controllers.js`, `appleAuth.controllers.js`, `ota.controllers.js` |
 
 ## Gotchas
 

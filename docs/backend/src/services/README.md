@@ -10,6 +10,7 @@ Cross-cutting services. No HTTP awareness — they take data and do a thing. Con
 | `telegramBot.service.js` | catalogue bot + order alerts | **initialises in-process** from `index.js` |
 | `whatsapp.service.js` | order alerts via Baileys | **in-process**; needs QR pairing (`npm run whatsapp:connect`) |
 | `geminiProductAnalyzer.js` | AI-assisted product attribute extraction | `@google/genai` |
+| `otaUpdate.service.js` | self-hosted Expo Updates v1 manifest, directives & VPS blob storage | `ota-releases/blobs/` on VPS disk |
 
 ## `offerEngine.js`
 

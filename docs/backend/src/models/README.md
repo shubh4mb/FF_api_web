@@ -17,7 +17,7 @@ strings are `snake_case`, domain enums are `SCREAMING_SNAKE`.
 | **Money** | `transaction`, `wallet`, `dailyPayout`, `weeklyPayout`, `financeEntry`, `riderIncentive` |
 | **Promotions** | `offer`, `offerUsage` |
 | **Engagement** | `notification`, `review`, `wishlist`, `recentlyViewed`, `supportTicket`, `lead` |
-| **System** | `appConfig`, `auditLog` |
+| **System** | `appConfig`, `auditLog`, `otaRelease` |
 
 ## The ones with surprises
 

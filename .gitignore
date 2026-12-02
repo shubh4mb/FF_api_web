@@ -17,4 +17,8 @@ npm-debug.log*
 
 # WhatsApp session auth
 whatsapp-auth/
-Backend/whatsapp-auth/
+Backend/whatsapp-auth/
+
+# Self-hosted OTA bundles and asset blobs
+ota-releases/
+Backend/ota-releases/

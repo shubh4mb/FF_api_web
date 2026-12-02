@@ -49,6 +49,7 @@ import WarehouseOrders from '../pages/admin/WarehouseOrders';
 import Transactions from '../pages/admin/Transactions';
 import FinanceManagement from '../pages/admin/FinanceManagement';
 import LiveOrders from '../pages/admin/LiveOrders';
+import OtaReleases from '../pages/admin/OtaReleases';
 
 
 
@@ -106,6 +107,7 @@ const AppRoutes = () => {
             <Route path="warehouses" element={<WarehouseManagement />} />
             <Route path="warehouse-products" element={<WarehouseProducts />} />
             <Route path="warehouse-orders" element={<WarehouseOrders />} />
+            <Route path="ota-releases" element={<OtaReleases />} />
           </Route>
         </Route>
 

@@ -4,6 +4,7 @@ import ProductFlat from '../../models/productFlat.model.js';
 import Merchant from '../../models/merchant.model.js';
 import Offer from '../../models/offer.model.js';
 import Category from '../../models/category.model.js';
+import { buildGenderVariants } from '../../helperFns/nearbyStoreHelper.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -86,9 +87,10 @@ const buildCollectionProductQuery = (coll, onlineNearbyIds, { gender, subCuratio
     }
   }
 
-  // General query overrides
-  if (gender && gender !== 'All' && gender !== 'ALL') {
-    query.gender = gender;
+  // General query overrides (normalize case + include UNISEX)
+  const genderVariants = buildGenderVariants(gender);
+  if (genderVariants) {
+    query.gender = { $in: genderVariants };
   }
 
   if (search) {
@@ -168,25 +170,31 @@ export const getCollectionsForHome = asyncHandler(async (req, res) => {
 
     const flatProducts = await ProductFlat.find(flatFilter)
       .populate('merchantId', 'isOnline isZoneLive storeName')
-      .limit(60)
+      .limit(100)
       .lean();
 
     const pinnedSet = new Set((coll.pinnedProductIds || []).map(p => p.toString()));
 
-    // Group by styleGroupId and prioritize pinned
+    // Group by styleGroupId, keep pinned first, and shuffle the rest on each load
     const groups = {};
     flatProducts.forEach(p => {
       if (!groups[p.styleGroupId]) groups[p.styleGroupId] = p;
     });
 
     const uniqueProducts = Object.values(groups);
-    uniqueProducts.sort((a, b) => {
-      const aPinned = pinnedSet.has(a._id.toString()) || pinnedSet.has(a.styleGroupId) ? 1 : 0;
-      const bPinned = pinnedSet.has(b._id.toString()) || pinnedSet.has(b.styleGroupId) ? 1 : 0;
-      return bPinned - aPinned;
+    const pinnedProducts = [];
+    const unpinnedProducts = [];
+    uniqueProducts.forEach(p => {
+      const isPinned = pinnedSet.has(p._id.toString()) || pinnedSet.has(p.styleGroupId);
+      if (isPinned) pinnedProducts.push(p);
+      else unpinnedProducts.push(p);
     });
+    for (let i = unpinnedProducts.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [unpinnedProducts[i], unpinnedProducts[j]] = [unpinnedProducts[j], unpinnedProducts[i]];
+    }
 
-    const products = uniqueProducts.slice(0, 10);
+    const products = [...pinnedProducts, ...unpinnedProducts].slice(0, 10);
 
     // Trim variants for mobile card view
     const trimmedProducts = products.map(p => {

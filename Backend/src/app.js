@@ -15,6 +15,7 @@ import deliveryRiderRoutes from './routes/deliveryRider.routes.js';
 import courierOrderRoutes from './routes/courierOrder.routes.js';
 import cronRoutes from './routes/cron.routes.js';
 import mapRoutes from './routes/map.routes.js';
+import otaRoutes from './routes/ota.routes.js';
 import { razorpayWebhook } from './controllers/userControllers/order.controllers.js';
 import { allowedOrigins } from './config/cors.js';
 import { getIO } from './config/socket.js';
@@ -168,6 +169,7 @@ app.use('/api/deliveryRider', deliveryRiderRoutes);
 app.use('/api/courier', courierOrderRoutes);
 app.use('/api/cron', cronRoutes);
 app.use('/api/map', mapRoutes);
+app.use('/api/ota', otaRoutes);
 
 
 app.get('/download', (req, res) => {

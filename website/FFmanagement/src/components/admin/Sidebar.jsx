@@ -30,6 +30,7 @@ function Sidebar({ isOpen, onClose }) {
     { to: '/admin/support', label: 'Support', roles: ['superadmin', 'admin'] },
     { to: '/admin/return-issues', label: 'Return Issues', roles: ['superadmin', 'admin'] },
     { to: '/admin/settings', label: 'Settings', roles: ['superadmin', 'admin'] },
+    { to: '/admin/ota-releases', label: 'OTA Updates', roles: ['superadmin', 'admin'] },
     { to: '/admin/zip-covers', label: 'Zip Cover Requests', roles: ['superadmin', 'admin'] },
     { to: '/admin/order-cancellations', label: 'Order Cancellations', roles: ['superadmin', 'admin'] },
     { to: '/admin/unresponsive-riders', label: 'Unresponsive Riders', roles: ['superadmin', 'admin'] },

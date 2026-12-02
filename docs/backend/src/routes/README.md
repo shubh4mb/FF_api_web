@@ -18,6 +18,8 @@ controller — nothing more.
 | `adminFinance.routes.js` | 39 | finance | |
 | `adminBanner.routes.js` | 33 | banners | |
 | `userBanner.routes.js` | 12 | banner reads | |
+| `ota.routes.js` | 12 | public Expo Updates v1 manifest & immutable asset serving | |
+| `adminOta.routes.js` | 24 | admin OTA blob upload, release publish, activation & rollback | protected by `verifyAdmin` |
 | `adminRoutes/lead.routes.js`, `adminRoutes/zipCover.routes.js` | | leads, zip covers | |
 | `merchantRoutes/zipCover.routes.js` | | merchant zip covers | |
 

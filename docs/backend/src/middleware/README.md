@@ -6,6 +6,7 @@
 | `adminAuth.middleware.js` | verifies the admin JWT → `req.adminId` |
 | `error.middleware.js` | the terminal error handler; maps `ApiError` to a response |
 | `multer.js` | multipart upload handling before Cloudinary |
+| `otaUpload.middleware.js` | multipart upload handling for OTA JS bundles & assets |
 | `nearbyMerchants.middleware.js` | resolves merchants near the request's location for customer browsing |
 
 ## Gotchas

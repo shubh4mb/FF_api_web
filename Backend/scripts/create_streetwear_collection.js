@@ -5,18 +5,54 @@ import ProductFlat from '../src/models/productFlat.model.js';
 
 dotenv.config();
 
+const STREETWEAR_TAGS = [
+  'streetwear',
+  'modern street style',
+  'street style',
+  'baggy',
+  'oversized',
+  'graphic jeans',
+  'graphic tee',
+  'graphic',
+  'graphic print',
+  'graphic sweatshirt',
+  'retro',
+  'jersey',
+  'denim',
+  'denim shirt',
+  'cargo pants',
+  'parachute pants',
+  'utility pants',
+  'wide leg',
+  'wide-leg',
+  'barrel fit',
+  'distressed',
+  'distressed jeans',
+  'acid wash',
+  'hoodie',
+  'sweatshirt',
+  'flannel',
+  'drop shoulder',
+  'tie-dye',
+  'athleisure',
+];
+
+const STREETWEAR_NAME_REGEX =
+  /oversized|baggy|streetwear|graphic|jersey|crewneck|hoodie|sweatshirt|cargo|wide[- ]leg|barrel|flannel|distressed|utility|acid wash|denim/i;
+
 async function createStreetwearCollection() {
   try {
-    await mongoose.connect(process.env.MONGODB_URI);
+    await mongoose.connect(process.env.MONGODB_URI.trim());
     console.log('Connected to DB');
 
-    // 1. Find streetwear-matching products
+    // 1. Find streetwear-matching products (excluding formal/office-wear false positives)
     const candidateProducts = await ProductFlat.find({
       isActive: true,
       isDeleted: { $ne: true },
+      tags: { $nin: ['office wear', 'formal'] },
       $or: [
-        { tags: { $in: ['streetwear', 'baggy', 'oversized', 'graphic jeans', 'retro', 'jersey', 'denim'] } },
-        { name: { $regex: /oversized|baggy|streetwear|graphic|jersey|crewneck|hoodie/i } }
+        { tags: { $in: STREETWEAR_TAGS } },
+        { name: { $regex: STREETWEAR_NAME_REGEX } }
       ]
     }).lean();
 
@@ -52,8 +88,12 @@ async function createStreetwearCollection() {
         presetName: 'midnight_luxe'
       },
       smartRules: {
-        tags: ['streetwear', 'baggy', 'oversized', 'graphic jeans', 'retro', 'jersey', 'denim', 'casual'],
-        keywords: ['oversized', 'baggy', 'streetwear', 'graphic', 'jersey', 'crewneck', 'shirt'],
+        tags: STREETWEAR_TAGS,
+        keywords: [
+          'oversized', 'baggy', 'streetwear', 'graphic', 'jersey', 'crewneck',
+          'hoodie', 'sweatshirt', 'cargo', 'wide leg', 'wide-leg', 'barrel',
+          'flannel', 'distressed', 'utility', 'acid wash', 'denim'
+        ],
         genders: ['MEN', 'WOMEN']
       },
       subCurations: [
@@ -70,9 +110,21 @@ async function createStreetwearCollection() {
           gender: 'ALL'
         },
         {
+          id: 'hoodies-sweatshirts',
+          label: 'Hoodies & Sweatshirts',
+          filterTag: 'sweatshirt',
+          gender: 'ALL'
+        },
+        {
           id: 'baggy-denim',
           label: 'Baggy & Denim',
           filterTag: 'denim',
+          gender: 'ALL'
+        },
+        {
+          id: 'cargos-utility',
+          label: 'Cargos & Utility',
+          filterTag: 'cargo',
           gender: 'ALL'
         },
         {
