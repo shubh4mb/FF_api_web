@@ -1,7 +1,9 @@
 # Report: coupons vs offers — semantics, bugs found, and the fix
 
-**Last Updated:** 2026-11-21
+**Last Updated:** 2026-11-22
 **Status:** findings + recommendation. Nothing has been changed.
+**§9 added 2026-11-22:** stacking and priority, re-verified against `dev2`. It carries the six decisions
+(D1–D6) that block implementation, and corrects B3.
 **Scope read:** [services/offerEngine.js](../../Backend/src/services/offerEngine.js) (612 lines),
 [models/offer.model.js](../../Backend/src/models/offer.model.js),
 [models/offerUsage.model.js](../../Backend/src/models/offerUsage.model.js),
@@ -921,3 +923,156 @@ surprise. Right now a merchant can tick the box, save, and get an offer that doe
 **Verification flow:** create one offer of each shape through the real admin and merchant UIs, place an order
 against each, and read the resulting settlement. Three authoring paths × three benefits is exactly the kind of
 matrix where a passing unit suite coexists with a form that cannot express what the operator intended.
+
+---
+
+## 9. Stacking and priority — what the code actually does (verified 2026-11-22)
+
+§1 stated the stacking rule that *should* exist. This section records what the engine does today, re-read
+against the current `dev2`. Every claim here was traced in
+[`offerEngine.js`](../../Backend/src/services/offerEngine.js) `findBestOffers` (lines 271–495); the first one
+was executed.
+
+### 9.1 The three selection paths disagree with each other
+
+`findBestOffers` branches three ways, and each has a different stacking policy:
+
+| Path | Entered when | What can win |
+|---|---|---|
+| **A — explicit selection** | `cart.selectedOffers` is non-empty | **only the selected offer.** No other-scope stack, no delivery benefit |
+| **B — coupon** | a `couponCode` matched | coupon + 1 best *other-scope* auto discount + 1 best delivery |
+| **C — auto** | neither | 1 best discount + 1 best *other-scope* discount + 1 best delivery |
+
+B and C implement roughly the §1 rule. **A does not**, and A is the path a customer takes the moment they
+tap an offer.
+
+### 9.2 🔴 S1 — Percentage offers stack additively, so two offers can take 90% off
+
+Each winning offer computes its discount against its **own full base**, and the results are summed:
+
+```js
+const rawDiscount = winningOffers.reduce((sum, o) => sum + (o.discountAmount || 0), 0);
+const totalDiscount = Math.min(rawDiscount, cartContext.subtotal || 0);
+```
+
+Run against the engine's own `getApplicableAmount` + `calculateDiscount`, with **schema defaults only**
+(`stackable: true`, `isExclusive: false`, `requiresCoupon: false`) — no unusual configuration:
+
+```
+cart subtotal        ₹1000
+admin 50%            ₹500   (computed on ₹1000)
+merchant 40%         ₹400   (computed on ₹1000)
+summed discount      ₹900
+customer pays        ₹100   (90% off)
+```
+
+Sequential application — the way every marketplace does it, and the way an admin reads "50% off" — gives
+₹700 payable. The `Math.min(..., subtotal)` cap is not a safety net; it only stops the total going **negative**.
+A 60% + 50% pair produces a **free order** and still passes the cap.
+
+Two decisions follow, §9.7 D1 and D2.
+
+### 9.3 🔴 S2 — Choosing an offer silently costs the customer their other benefits
+
+`selectOffer` deliberately stores exactly one offer and clears the coupon:
+
+```js
+cart.couponCode = null;
+cart.selectedOffers = [{ offerId, targetItemIds: targetItemIds || [] }];
+```
+
+Path A then sets `winningOffers` to just that offer, and `freeDelivery` / `freeReturn` / `freeWaiting` are
+derived from `winningOffers` — so a customer who was getting *auto admin offer + merchant offer + free
+delivery* and taps a fourth offer to compare ends up with **only that one offer**. The override that §6 asks
+for is wired end to end (`CartContext.selectOffer` → `/cart/offers/select`), but it currently means
+"replace everything", not "replace the discount I am overriding".
+
+This is the opposite of the Zomato behaviour in §6: there, choosing a different coupon swaps the *coupon*
+and leaves the automatic benefits alone.
+
+### 9.4 🟠 S3 — `priority` is dead; nothing can set it and nothing reads it for selection
+
+- The field exists (`offer.model.js`, `default: 0`, documented *"Higher = evaluated first"*).
+- The query sorts by it: `Offer.find(query).sort({ priority: -1 })`.
+- **Every selection branch then re-sorts by `totalValue` / `discountAmount`**, so the query order survives
+  only as a tiebreaker between equal-value offers.
+- **Neither UI exposes it.** `OffersManagement.jsx` and `OffersPage.tsx` both carry `priority` in form state
+  and never render an input, so in practice every offer has `priority: 0` and even the tiebreak is inert.
+
+So there is no way to say "run this strategic campaign ahead of the mathematically largest discount." Either
+wire it up or drop the field — §9.7 D3.
+
+### 9.5 🟠 S4 — Any offer carrying free delivery stops being a discount offer
+
+The split that drives stacking is:
+
+```js
+const deliveryOffers  = autoQualifying.filter(o => o.benefitType === 'DELIVERY' || o.freeDelivery || o.type === 'FREE_DELIVERY');
+const discountOffers  = autoQualifying.filter(o => o.benefitType !== 'DELIVERY' && !o.freeDelivery && o.type !== 'FREE_DELIVERY');
+```
+
+It keys on `freeDelivery`, not on whether the offer has a cart discount. So **"₹500 off + free delivery"** is
+classified as a *delivery* offer, drops out of the discount contest, and is then stacked **on top of** the
+best discount offer — ₹500 + ₹500 + free delivery, from two offers an admin believed were alternatives.
+The fix is to classify on what the offer *grants*, not on one flag: an offer with `discountValue > 0`
+belongs in the discount contest whatever else it carries.
+
+### 9.6 🟠 S5 — Merchants can switch off FlashFits' campaigns
+
+`OffersPage.tsx` gives merchants the same `stackable` and `isExclusive` checkboxes the admin has, and
+`isExclusive` on any winner collapses `winningOffers` to that one offer. A merchant who ticks "exclusive" on
+a 10% store offer therefore suppresses a live ₹200 admin campaign on any cart containing their items.
+Whether that is allowed is a business decision, not an engineering one — §9.7 D4.
+
+Related, from §5: `benefitType: 'PRODUCT'` is in the enum, is set by the admin form for `COLLECTION` offers,
+and **no branch in the engine reads it**. It behaves exactly like `CART`.
+
+### 9.7 The decisions — superseded
+
+> **The live question list is [offer-use-cases.md](offer-use-cases.md) Q1–Q6.** D1–D6 below were written
+> before the partners decided that **only one discount applies at a time**, which dissolved or answered half
+> of them. They are kept only so the reasoning is traceable. **Do not answer D1–D6.**
+
+| # | Original question | Status (2026-11-22) |
+|---|---|---|
+| D1 | Sequential or additive percentage stacking? | **Moot.** Only one money-off offer applies, so nothing compounds |
+| D2 | A maximum total discount? | **Decided: yes, 60% of subtotal, in `appConfig`** so it changes without a release |
+| D3 | Should `priority` decide or be dropped? | **Open** → use-cases Q5. Proposal: decides only within a 10% value band, admin form only |
+| D4 | May a merchant be exclusive? | **Open** → use-cases Q4 / Case 9. Proposal: no, remove both checkboxes |
+| D5 | What does a customer's manual pick replace? | **Open** → use-cases Case 3. Proposal: only the money-off offer; delivery benefits survive |
+| D6 | Coupon + auto offer together? | **Open** → use-cases Q3 / Case 4. Under one-at-a-time a coupon now *competes* rather than adds |
+
+Also decided since: **a delivery benefit sits in its own slot**, separate from the money-off offer
+(use-cases Case 6), and **admins choose among free delivery / return / waiting individually while merchants
+get one switch meaning all three** (use-cases Case 16).
+
+### 9.8 Where this sits against §2
+
+§9 does not replace §2's B1–B13; it adds the stacking-specific findings. Of the earlier list, **B3 needs
+restating**: it described client-supplied `selectedOffers` as a way to stack arbitrarily many offers.
+`selectOffer` writes exactly one, so the real defect is the opposite — S2 above, where selecting one offer
+drops everything else. The over-stacking risk only returns if another writer ever puts more than one entry
+in `cart.selectedOffers`.
+
+---
+
+## 10. What changed upstream since this report (2026-11-29)
+
+Re-checked against `dev2` after the other developer's commits `4970460..ae20910`. Status of the items above:
+
+| Item | Status |
+|---|---|
+| **B1** rider path uses the stale full-cart discount | **Partly fixed.** `endTrialPhase` now caps the discount at the kept subtotal. It does **not** recompute: a 20% offer on a ₹500 keep still gives ₹300 off (customer pays ₹200, should pay ₹400). [review R4](review-2026-11-29-order-unification.md) |
+| **B6** `recordOfferUsage` not idempotent | **Partly fixed.** Now `findOne` then `create`, so a sequential retry is safe. Still check-then-write with no unique index on `(userId, offerId, orderId)`, so two concurrent calls double-count (B4/B5 untouched) |
+| **B3**, **B7**–**B13**, **S1**–**S5** (stacking, selection collapse, dead `priority`, free-delivery classification, merchant exclusivity) | **Unchanged.** `findBestOffers`' selection logic was not touched |
+| `validateOfferEligibility` | Gained a `skipCartItemCheck` option so the Offers screen can browse without a cart. Sound; tested |
+| Tests | `offerEngine.test.js` (3 suites) covers pure calculations, the new option and `recordOfferUsage` idempotency. **Nothing tests `findBestOffers`' stacking** |
+| `endTrialPhase` | Hard-wires the free-delivery → free-waiting bundling in a third place ([offer-use-cases.md](offer-use-cases.md) Case 16.1) |
+
+**New and verified: the stacking section of the other developer's own document is wrong in one case.**
+`COUPON_AND_OFFER_SYSTEM_EXPLAINED.md` §4 says multiple admin offers never stack. Running the real engine, two admin
+offers (one with free delivery) plus one store offer stack to ₹1,000 off a ₹1,000 cart. See
+[offer-use-cases.md](offer-use-cases.md) "Stacking: two models" for the output and the smallest fix.
+
+**Product-side:** `Backend/seedFree100Offer.js` creates an unlimited, public, ten-year ₹100 coupon and deletes any
+existing offer with the same code. Treat it as S6 in [security-findings.md](../security-findings.md).

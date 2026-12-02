@@ -9,7 +9,7 @@ other four repos point at.
 |---|---|
 | `PRODUCT.md` | what FlashFits is, who uses it, the vocabulary |
 | `DESIGN.md` | how this service is built, and where it departs from that |
-| `docs/security-findings.md` | **read this first.** Socket.IO is unauthenticated today (S1) |
+| `docs/security-findings.md` | **read this first.** Sockets are unauthenticated (S1, S9) **and broadcast the OTP codes and every brand's items to every room (S8, S10)** |
 | `docs/ecosystem/README.md` | facts that span repos: IST, money, the order lifecycle |
 | `docs/ecosystem/PRINCIPLES.md` | the ten non-negotiables, each with its current violation |
 | `docs/backend/README.md` | the package map — which folder does what |
@@ -35,6 +35,23 @@ Full statements, with the violation each one already has in this codebase, in
    never check-then-write.
 8. **Tests ship with the feature** (`docs/ecosystem/TESTING.md`).
 9. **Run `/verify` before calling it done** (`VERIFY.md`).
+
+## Sockets — hard rules until S1 and S8 are fixed
+
+Full detail and the verified evidence: **`docs/security-findings.md` S1, S8, S9, S10.** In short:
+
+- **`emitOrderUpdate`'s payload (`sockets/order.socket.js`) is an allow-list that goes to ten rooms.** Before adding
+  a field to it, ask whether *every* recipient — customer, rider, each brand merchant, warehouse, admin — may see
+  it. **Never add `otp`, a phone number, an address, or a payment id to it.** `otp` is already in it; that is S8.
+- **`order.otp` is three different codes** (store pickup, customer handover, merchant return) and the *rider must
+  obtain it from someone else*. Never send it to the rider, in a socket payload or an HTTP response.
+  Use `sanitizeOrderForRider()` (`helperFns/riderOrderFlowHelper.js`) for rider responses and
+  `enrichOrderForMerchantView()` (`helperFns/orderAccessHelper.js`) for merchant ones.
+- **Never emit a Mongoose document or `toObject()` result to a room.** Emit a purpose-built event with named
+  fields (S10).
+- **Do not trust `socket.handshake.query` or an event body for identity** (S1, S9). Until `io.use()` exists,
+  do not add a handler that acts on a claimed `riderId` / `merchantId` / `role`.
+- A new multi-brand code path must filter `items` to the recipient's brand, as the HTTP layer already does.
 
 ## Time, money, identity — the three that bite
 
@@ -97,10 +114,11 @@ wires the controller. If you are writing an `if` in a route file, it is in the w
 
 Ranked, with detail in `DESIGN.md` §7:
 
-1. **Socket.IO has no authentication** — `docs/security-findings.md` S1. Do not add a socket handler that
-   trusts `handshake.query`.
-2. **The kept-items offer recalculation is duplicated 3× and missing from the rider settlement path** — an
-   active money leak. `docs/reports/coupons-and-offers.md` B1/C4.
+1. **Socket.IO has no authentication, and its order payload leaks the OTPs** — `docs/security-findings.md`
+   S1, S8, S9, S10. Do not add a socket handler that trusts `handshake.query`, and see *Sockets — hard rules* above.
+2. **The kept-items offer recalculation is duplicated 3×, and the rider path only *caps* the discount instead of
+   recomputing it** (a 20% offer on a ₹500 keep still gives ₹300 off). `docs/reports/coupons-and-offers.md` B1/C4;
+   `docs/reports/review-2026-11-29-order-unification.md` R4.
 3. **Single-instance only.** `@socket.io/redis-adapter` is installed but not wired; the payout cron and the
    Telegram/WhatsApp clients init in-process. A second instance breaks sockets and double-runs payouts.
 4. **`io.emit` is monkey-patched** in `index.js` to trigger rider matching from an event-name prefix.
