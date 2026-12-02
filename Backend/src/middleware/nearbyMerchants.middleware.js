@@ -7,6 +7,7 @@
 import mongoose from "mongoose";
 import { redis } from "../config/redisConfig.js";
 import { filterMerchantsByRoadDistance } from "../helperFns/geoHelpers.js";
+import { isConsignmentMerchantNearby, splitMerchantsByFulfillment } from "../helperFns/nearbyStoreHelper.js";
 import AppConfig from "../models/appConfig.model.js";
 import Warehouse from "../models/warehouse.model.js";
 import { isBackendInTestMode, getTestMerchant } from "../helperFns/testModeHelper.js";
@@ -82,58 +83,8 @@ export const resolveNearbyMerchants = async (req, res, next) => {
 
     // 2. Compute geohash cache key
     const geoHash = encodeGeohash(lat, lng, GEOHASH_PRECISION);
-    const cacheKey = `tb:merchants:${geoHash}`;
 
-    // 3. Check Redis cache
-    let cachedIds = null;
-    try {
-      if (redis) {
-        const cached = await redis.get(cacheKey);
-        if (cached && typeof cached === 'string') {
-          cachedIds = JSON.parse(cached);
-        }
-      }
-    } catch (cacheErr) {
-      console.warn("[NearbyMerchants] Redis read error (falling back to DB):", cacheErr.message);
-    }
-
-    // 4. Cache miss → query DB
-    if (!cachedIds) {
-      const Merchant = (await import("../models/merchant.model.js")).default;
-      const allMerchants = await Merchant.find({
-        isActive: true,
-        isVerified: true,
-        isStoreActive: { $ne: false },
-        fulfillmentType: { $ne: 'warehouse' },
-        "address.location.coordinates": { $exists: true },
-      })
-        .select("_id address.location")
-        .lean();
-
-      const nearbyMerchants = await filterMerchantsByRoadDistance(
-        allMerchants,
-        [Number(lng), Number(lat)], // [lng, lat]
-        tryAndBuyRadius
-      );
-
-      cachedIds = nearbyMerchants.map((m) => m._id.toString());
-
-      // Store in Redis safely
-      try {
-        if (redis) {
-          await redis.set(cacheKey, JSON.stringify(cachedIds), { EX: CACHE_TTL_SEC });
-        }
-      } catch (writeErr) {
-        // Silently ignore cache write errors
-      }
-    }
-
-    // 5. Convert to ObjectIds and attach
-    req.nearbyMerchantIds = (cachedIds || []).map(
-      (id) => new mongoose.Types.ObjectId(id)
-    );
-
-    // ── 6. Also resolve nearby warehouses ──
+    // 3. Resolve nearby warehouses first (needed to match consignment merchants)
     const whCacheKey = `tb:warehouses:${geoHash}`;
     let cachedWhIds = null;
     try {
@@ -175,6 +126,64 @@ export const resolveNearbyMerchants = async (req, res, next) => {
     req.nearbyWarehouseIds = (cachedWhIds || []).map(
       (id) => new mongoose.Types.ObjectId(id)
     );
+    const nearbyWhSet = new Set(cachedWhIds || []);
+
+    // 4. Resolve nearby merchants (physical stores by road distance + consignment shops by assigned warehouse)
+    const cacheKey = `tb:merchants:v3:${geoHash}`;
+    let cachedIds = null;
+    try {
+      if (redis) {
+        const cached = await redis.get(cacheKey);
+        if (cached && typeof cached === 'string') {
+          cachedIds = JSON.parse(cached);
+        }
+      }
+    } catch (cacheErr) {
+      console.warn("[NearbyMerchants] Redis read error (falling back to DB):", cacheErr.message);
+    }
+
+    // Cache miss → query DB
+    if (!cachedIds) {
+      const Merchant = (await import("../models/merchant.model.js")).default;
+      const allMerchants = await Merchant.find({
+        isActive: true,
+        isVerified: true,
+        accountType: { $ne: 'warehouse' },
+      })
+        .select("_id address.location fulfillmentType accountType isStoreActive assignedWarehouseIds warehouseAssignments")
+        .lean();
+
+      const { physicalMerchants, consignmentMerchants } = splitMerchantsByFulfillment(allMerchants);
+
+      const nearbyPhysical = await filterMerchantsByRoadDistance(
+        physicalMerchants,
+        [Number(lng), Number(lat)], // [lng, lat]
+        tryAndBuyRadius
+      );
+
+      const nearbyConsignment = consignmentMerchants.filter((m) =>
+        isConsignmentMerchantNearby(m, nearbyWhSet)
+      );
+
+      cachedIds = [
+        ...nearbyPhysical.map((m) => m._id.toString()),
+        ...nearbyConsignment.map((m) => m._id.toString()),
+      ];
+
+      // Store in Redis safely
+      try {
+        if (redis) {
+          await redis.set(cacheKey, JSON.stringify(cachedIds), { EX: CACHE_TTL_SEC });
+        }
+      } catch (writeErr) {
+        // Silently ignore cache write errors
+      }
+    }
+
+    // 5. Convert to ObjectIds and attach
+    req.nearbyMerchantIds = (cachedIds || []).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
 
     next();
   } catch (err) {
@@ -185,15 +194,29 @@ export const resolveNearbyMerchants = async (req, res, next) => {
       const lng = parseFloat(req.query.lng || req.body?.lng);
       if (!isNaN(lat) && !isNaN(lng)) {
         const Merchant = (await import("../models/merchant.model.js")).default;
+        const allWarehouses = await Warehouse.find({
+          isActive: true,
+          "address.location.coordinates": { $exists: true },
+        }).select("_id address.location").lean();
+        const nearbyWh = await filterMerchantsByRoadDistance(allWarehouses, [lng, lat], 7);
+        const nearbyWhSet = new Set(nearbyWh.map((w) => w._id.toString()));
+        req.nearbyWarehouseIds = nearbyWh.map((w) => new mongoose.Types.ObjectId(w._id));
+
         const allMerchants = await Merchant.find({
           isActive: true,
           isVerified: true,
-          isStoreActive: { $ne: false },
-          fulfillmentType: { $ne: 'warehouse' },
-          "address.location.coordinates": { $exists: true },
-        }).select("_id address.location").lean();
-        const nearby = await filterMerchantsByRoadDistance(allMerchants, [lng, lat], 7);
-        req.nearbyMerchantIds = nearby.map(m => new mongoose.Types.ObjectId(m._id));
+          accountType: { $ne: 'warehouse' },
+        }).select("_id address.location fulfillmentType accountType isStoreActive assignedWarehouseIds warehouseAssignments").lean();
+
+        const { physicalMerchants, consignmentMerchants } = splitMerchantsByFulfillment(allMerchants);
+        const nearbyPhysical = await filterMerchantsByRoadDistance(physicalMerchants, [lng, lat], 7);
+        const nearbyConsignment = consignmentMerchants.filter((m) =>
+          isConsignmentMerchantNearby(m, nearbyWhSet)
+        );
+        req.nearbyMerchantIds = [
+          ...nearbyPhysical.map((m) => new mongoose.Types.ObjectId(m._id)),
+          ...nearbyConsignment.map((m) => new mongoose.Types.ObjectId(m._id)),
+        ];
       } else {
         req.nearbyMerchantIds = [];
       }

@@ -10,6 +10,7 @@ import { generateColorVariantId, convertToLegacyFormat } from '../../utils/varia
 import { body, validationResult } from 'express-validator'
 import { buildFlexibleSearchRegex } from '../../helperFns/searchHelper.js';
 import { isBackendInTestMode, getTestMerchant, isTestMerchant } from '../../helperFns/testModeHelper.js';
+import { buildGenderVariants } from '../../helperFns/nearbyStoreHelper.js';
 
 /**
  * Helper to fetch valid active catalog constraints:
@@ -1268,6 +1269,7 @@ export const getSearchSuggestions = async (req, res) => {
 export const getProductsByMerchantId = async (req, res) => {
   try {
     const { merchantId } = req.params;
+    const { gender } = req.query;
     let merchant = null;
     const inTestMode = await isBackendInTestMode();
 
@@ -1304,6 +1306,10 @@ export const getProductsByMerchantId = async (req, res) => {
       isVerified: true,
       stock: { $gt: 0 }
     };
+    const genderVariants = buildGenderVariants(gender);
+    if (genderVariants) {
+      queryFilter.gender = { $in: [...genderVariants, 'ALL', 'All', 'all'] };
+    }
     if (isWarehouse) {
       if (warehouse) {
         queryFilter.$or = [{ warehouseId: warehouse._id }, { source: 'warehouse' }];
@@ -1320,7 +1326,7 @@ export const getProductsByMerchantId = async (req, res) => {
       .populate([
         { path: 'brandId', select: 'name' },
         { path: 'categoryId', select: 'name' },
-        { path: 'subCategoryId', select: 'name' },
+        { path: 'subCategoryId', select: 'name logo logos image' },
         { path: 'merchantId', select: 'shopName isOnline isZoneLive' }
       ])
       .lean();

@@ -1,5 +1,10 @@
 import Merchant from "../../models/merchant.model.js";
 import { isBackendInTestMode, getTestMerchant } from "../../helperFns/testModeHelper.js";
+import {
+  buildNearbyMerchantFilter,
+  partitionStoreCards,
+  resolvePrimaryWarehouseId,
+} from "../../helperFns/nearbyStoreHelper.js";
 
 export const getNearbyMerchants = async (req, res) => {
   try {
@@ -31,43 +36,24 @@ export const getNearbyMerchants = async (req, res) => {
               ...(testMerchant.stats || {}),
               totalProducts: count
             }
-          }]
+          }],
+          warehousePartners: [],
         });
       }
     }
 
-    // Exclude warehouse-only brands (e.g. Calsioclub) and merchants whose physical store is hidden from physical stores list
-    let filter = { isActive: true, isVerified: true, fulfillmentType: { $ne: 'warehouse' }, isStoreActive: { $ne: false } };
-
-    if (isStrict) {
-      // ── Instant Try (Home): Only online, nearby, and in-zone merchants ──
-      if (!req.nearbyMerchantIds || req.nearbyMerchantIds.length === 0) {
-        return res.status(200).json({ merchants: [] });
-      }
-      filter.isOnline = true;
-      filter._id = { $in: req.nearbyMerchantIds };
-      filter.isZoneLive = true;
-    } else {
-      // ── Stores View: Nearby (Try & Buy) OR Distant (Courier Enabled) ──
-      const nearbyIds = req.nearbyMerchantIds || [];
-      filter.$or = [
-        { _id: { $in: nearbyIds } },
-        { enableCourierDelivery: true }
-      ];
-    }
-
-    if (gender && gender !== 'All') {
-      const gUpper = gender.toUpperCase();
-      const gTitle = gender.charAt(0).toUpperCase() + gender.slice(1).toLowerCase();
-      const variants = [gender, gUpper, gTitle, gender.toLowerCase(), 'Unisex', 'UNISEX', 'unisex'];
-      if (gUpper === 'KIDS' || gUpper === 'BOYS' || gUpper === 'GIRLS') {
-        variants.push('Kids', 'KIDS', 'kids', 'Boys', 'BOYS', 'boys', 'Girls', 'GIRLS', 'girls');
-      }
-      filter.genderCategory = { $in: [...new Set(variants)] };
+    // Include consignment/lent-stock shops (fulfillmentType === 'warehouse') while excluding internal warehouse operator accounts
+    const filter = buildNearbyMerchantFilter({
+      isStrict,
+      nearbyMerchantIds: req.nearbyMerchantIds,
+      gender,
+    });
+    if (!filter) {
+      return res.status(200).json({ merchants: [], warehousePartners: [] });
     }
 
     const merchants = await Merchant.find(filter)
-      .select('shopName logo genderCategory shipsWithinHours isOnline zoneId isZoneLive address backgroundImage rating stats fulfillmentType storeType isMultiBrand')
+      .select('shopName logo genderCategory shipsWithinHours isOnline zoneId isZoneLive address backgroundImage rating stats fulfillmentType storeType isMultiBrand assignedWarehouseIds warehouseAssignments')
       .lean();
 
     const ProductFlat = (await import("../../models/productFlat.model.js")).default;
@@ -84,11 +70,16 @@ export const getNearbyMerchants = async (req, res) => {
     }));
 
     const nearbySet = new Set(req.nearbyMerchantIds?.map(id => id.toString()) || []);
+    const nearbyWhSet = new Set(req.nearbyWarehouseIds?.map(id => id.toString()) || []);
 
-    // In store page ..only show try and buy tag to those shop who are in zone.
+    // In store page ..only show try and buy tag to those shop who are in zone (or fulfilled by a nearby warehouse).
     const merchantsWithNearby = merchantsWithCount.map(m => ({
       ...m,
-      isNearby: nearbySet.has(m._id.toString()) && m.isZoneLive
+      isNearby: nearbySet.has(m._id.toString()) && (m.fulfillmentType === 'warehouse' ? true : Boolean(m.isZoneLive)),
+      isWarehouseFulfilled: m.fulfillmentType === 'warehouse',
+      primaryWarehouseId: m.fulfillmentType === 'warehouse'
+        ? resolvePrimaryWarehouseId(m, nearbyWhSet)
+        : null,
     }));
 
     // ── Include FlashFits Warehouse as a Virtual Store Card ──
@@ -152,7 +143,12 @@ export const getNearbyMerchants = async (req, res) => {
       console.error('Error attaching warehouse store:', whErr.message);
     }
 
-    return res.status(200).json({ merchants: [...warehouseStores, ...merchantsWithNearby] });
+    const { storeCards, warehousePartnerCards } = partitionStoreCards(merchantsWithNearby);
+
+    return res.status(200).json({
+      merchants: [...warehouseStores, ...storeCards],
+      warehousePartners: warehousePartnerCards,
+    });
   } catch (error) {
     console.error('Error fetching nearby merchants:', error);
     res.status(500).json({ message: 'Server error fetching merchants' });

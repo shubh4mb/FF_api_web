@@ -31,6 +31,7 @@ things in the codebase to test. See [../../../ecosystem/TESTING.md](../../../eco
 | `notificationHelper.js` | in-app notification + Expo push, with dead-token pruning |
 | `geoHelpers.js`, `orsHelper.js` | distances, routing |
 | `categoryHelper.js`, `searchHelper.js` | catalogue lookups and search |
+| `nearbyStoreHelper.js` | nearby/warehouse merchant filtering, store-card partitioning, and `buildGenderVariants` |
 | `referralHelper.js` | referral rewards |
 | `testModeHelper.js` | the `appConfig.isTestingMode` single-merchant restriction |
 
