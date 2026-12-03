@@ -277,8 +277,12 @@ async function main() {
 
   if (!values["no-export"]) {
     await fs.rm(outDir, { recursive: true, force: true });
-    console.log(`\nRunning npx expo export --platform ${targetPlatform}...`);
-    runCommand("npx", ["expo", "export", "--platform", targetPlatform, "--output-dir", outDir], cwd);
+    const platformArgs =
+      targetPlatform === "all"
+        ? ["--platform", "ios", "--platform", "android"]
+        : ["--platform", targetPlatform];
+    console.log(`\nRunning npx expo export ${platformArgs.join(" ")}...`);
+    runCommand("npx", ["expo", "export", ...platformArgs, "--output-dir", outDir], cwd);
   }
 
   const metadataPath = path.join(outDir, "metadata.json");
@@ -306,10 +310,13 @@ async function main() {
     blobMap.set(launchAsset.blobFilename, launchAsset);
 
     const assets = [];
+    const seenAssetKeys = new Set();
     for (const a of platMeta.assets || []) {
       const assetAbs = path.join(outDir, a.path);
       const assetInfo = await readAssetFile(assetAbs, a.ext || path.extname(a.path));
       blobMap.set(assetInfo.blobFilename, assetInfo);
+      if (seenAssetKeys.has(assetInfo.key)) continue;
+      seenAssetKeys.add(assetInfo.key);
       assets.push({
         key: assetInfo.key,
         hash: assetInfo.hash,

@@ -14,6 +14,7 @@ import { adminLogin, registerAdmin, refreshAdminToken, adminLogout } from '../co
 import { googleLogin } from '../controllers/googleAuth.controllers.js';
 import { appleLogin } from '../controllers/appleAuth.controllers.js';
 import { verifyAdmin } from '../middleware/adminAuth.middleware.js';
+import { emailOtpLimiter } from '../middleware/rateLimit.middleware.js';
 
 const router = express.Router();
 
@@ -84,7 +85,7 @@ router.post('/verify-otp', verifyOTP);
  *     summary: Send OTP for email registration
  *     tags: [Auth]
  */
-router.post('/register-send-otp', registerSendOtp);
+router.post('/register-send-otp', emailOtpLimiter, registerSendOtp);
 
 /**
  * @swagger
@@ -111,7 +112,7 @@ router.post('/login', emailLogin);
  *     summary: Resend OTP for email registration or password reset
  *     tags: [Auth]
  */
-router.post('/resend-email-otp', resendEmailOtp);
+router.post('/resend-email-otp', emailOtpLimiter, resendEmailOtp);
 
 /**
  * @swagger
@@ -120,7 +121,7 @@ router.post('/resend-email-otp', resendEmailOtp);
  *     summary: Send password reset OTP to email
  *     tags: [Auth]
  */
-router.post('/forgot-password', forgotPasswordSendOtp);
+router.post('/forgot-password', emailOtpLimiter, forgotPasswordSendOtp);
 
 /**
  * @swagger
