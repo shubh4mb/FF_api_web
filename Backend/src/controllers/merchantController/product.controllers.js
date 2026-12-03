@@ -11,6 +11,7 @@ import { generateColorVariantId } from '../../utils/variantAdapter.js';
 import { resolveCategoryHierarchy } from '../../helperFns/categoryHelper.js';
 import { buildFlexibleSearchRegex } from '../../helperFns/searchHelper.js';
 import { normalizeSize, isValidSize, MAX_SIZE_LENGTH } from '../../helperFns/sizeNormalizer.js';
+import { sanitizeImagesArray, resolveVariantImages } from '../../helperFns/productImageHelper.js';
 
 const safeParse = (value) => {
   if (!value) return value;
@@ -1758,18 +1759,7 @@ export const editProduct = async (req, res) => {
 
     // Sanitize images if provided in editProduct
     if (updateData.images && Array.isArray(updateData.images)) {
-      updateData.images = updateData.images
-        .filter(img => img && (img.url || typeof img === 'string'))
-        .map(img => {
-          if (typeof img === 'string') {
-            return { url: img, public_id: '' };
-          }
-          return {
-            url: img.url,
-            public_id: img.public_id || '',
-            ...(img._id && mongoose.Types.ObjectId.isValid(String(img._id)) ? { _id: new mongoose.Types.ObjectId(String(img._id)) } : {})
-          };
-        });
+      updateData.images = sanitizeImagesArray(updateData.images);
     }
 
     const { sizes, ...sharedFields } = updateData;
@@ -2476,33 +2466,12 @@ export const createProductFull = async (req, res) => {
       }
       variantDiscount = Math.max(0, Math.min(100, variantDiscount));
       
-      const finalImages = [];
-      const pushNormalizedImage = (img) => {
-        if (!img) return;
-        if (typeof img === 'string') {
-          finalImages.push({ url: img, public_id: '' });
-        } else if (img.url) {
-          finalImages.push({ url: img.url, public_id: img.public_id || '' });
-        }
-      };
-
-      // 1. Existing images (e.g. from catalog product or already uploaded image URLs)
-      if (variant.existingImages && Array.isArray(variant.existingImages)) {
-        variant.existingImages.forEach(pushNormalizedImage);
-      } else if (variant.images && Array.isArray(variant.images)) {
-        variant.images.forEach(pushNormalizedImage);
-      }
-
-      // 2. Newly uploaded image files via multipart/form-data
-      if (variant.imageFields && Array.isArray(variant.imageFields) && req.files && Array.isArray(req.files)) {
-        for (const field of variant.imageFields) {
-          const file = req.files.find(f => f.fieldname === field);
-          if (file) {
-            const uploadRes = await storageService.uploadSingle(file, "products");
-            if (uploadRes) finalImages.push(uploadRes);
-          }
-        }
-      }
+      const finalImages = await resolveVariantImages({
+        variant,
+        files: req.files || [],
+        storageFolder: "products",
+        uploadFn: (file, folder) => storageService.uploadSingle(file, folder),
+      });
 
       for (const sizeInfo of variant.sizes) {
         const cleanSize = sizeInfo.size.replace(/\s+/g, '').toUpperCase();

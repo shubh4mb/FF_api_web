@@ -10,6 +10,7 @@ import { ApiResponse } from '../../utils/ApiResponse.js';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { resolveCategoryHierarchy } from '../../helperFns/categoryHelper.js';
+import { sanitizeImagesArray, resolveVariantImages } from '../../helperFns/productImageHelper.js';
 
 const safeParse = (value) => {
   if (!value) return value;
@@ -207,32 +208,12 @@ export const createWarehouseProductFull = asyncHandler(async (req, res) => {
 
   for (let vIdx = 0; vIdx < variants.length; vIdx++) {
     const variant = variants[vIdx];
-    const finalImages = [];
-
-    const pushNormalizedImage = (img) => {
-      if (!img) return;
-      if (typeof img === 'string') {
-        finalImages.push({ url: img, public_id: '' });
-      } else if (img.url) {
-        finalImages.push({ url: img.url, public_id: img.public_id || '' });
-      }
-    };
-
-    if (variant.existingImages && Array.isArray(variant.existingImages)) {
-      variant.existingImages.forEach(pushNormalizedImage);
-    } else if (variant.images && Array.isArray(variant.images)) {
-      variant.images.forEach(pushNormalizedImage);
-    }
-
-    if (variant.imageFields && Array.isArray(variant.imageFields)) {
-      for (const field of variant.imageFields) {
-        const file = req.files ? req.files.find(f => f.fieldname === field) : null;
-        if (file) {
-          const uploadRes = await storageService.uploadSingle(file, "warehouse-products");
-          if (uploadRes) finalImages.push(uploadRes);
-        }
-      }
-    }
+    const finalImages = await resolveVariantImages({
+      variant,
+      files: req.files || [],
+      storageFolder: "warehouse-products",
+      uploadFn: (file, folder) => storageService.uploadSingle(file, folder),
+    });
 
     const sizes = variant.sizes || [];
     const colorObj = variant.color || { name: 'Default', hex: '' };
@@ -298,12 +279,16 @@ export const updateMyWarehouseProduct = asyncHandler(async (req, res) => {
   const allowedFields = [
     'name', 'description', 'brandId', 'categoryId', 'merchantId', 'subCategoryId',
     'subSubCategoryId', 'additionalCategoryIds', 'gender', 'tags', 'features', 'attributes',
-    'isTriable', 'commissionRate', 'price', 'mrp', 'discount'
+    'isTriable', 'commissionRate', 'price', 'mrp', 'discount', 'images'
   ];
 
   const updates = {};
   for (const field of allowedFields) {
     if (req.body[field] !== undefined) updates[field] = req.body[field];
+  }
+
+  if (updates.images !== undefined) {
+    updates.images = sanitizeImagesArray(updates.images);
   }
 
   if (updates.price !== undefined) {

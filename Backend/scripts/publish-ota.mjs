@@ -238,6 +238,8 @@ async function main() {
       password: { type: "string" },
       token: { type: "string" },
       "out-dir": { type: "string", default: "dist-ota" },
+      "max-workers": { type: "string" },
+      clear: { type: "boolean", default: false },
       "no-export": { type: "boolean", default: false },
       "no-activate": { type: "boolean", default: false },
     },
@@ -281,8 +283,13 @@ async function main() {
       targetPlatform === "all"
         ? ["--platform", "ios", "--platform", "android"]
         : ["--platform", targetPlatform];
-    console.log(`\nRunning npx expo export ${platformArgs.join(" ")}...`);
-    runCommand("npx", ["expo", "export", ...platformArgs, "--output-dir", outDir], cwd);
+    const maxWorkers = values["max-workers"] || (process.platform === "win32" ? "1" : undefined);
+    const extraArgs = [
+      ...(maxWorkers ? ["--max-workers", String(maxWorkers)] : []),
+      ...(values.clear ? ["--clear"] : []),
+    ];
+    console.log(`\nRunning npx expo export ${[...platformArgs, ...extraArgs].join(" ")}...`);
+    runCommand("npx", ["expo", "export", ...platformArgs, ...extraArgs, "--output-dir", outDir], cwd);
   }
 
   const metadataPath = path.join(outDir, "metadata.json");
