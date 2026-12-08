@@ -1,0 +1,5 @@
+source: https://github.com/coreyhaines31/marketingskills
+commit: b985a4d730746020a35e0cc5b40b41ce09b296d4
+path: skills/copywriting
+license: MIT
+copied: 2026-12-08

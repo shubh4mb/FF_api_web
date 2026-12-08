@@ -136,6 +136,22 @@ Do not "fix" these opportunistically mid-feature. Note them, finish the task, an
 Docs mirror the code tree: `docs/backend/src/<folder>/README.md` documents `Backend/src/<folder>/`.
 **Update the doc in the same commit as the code.** `docs/README.md` is the index.
 
+## Agent skills and design
+
+Before starting a task below, open that skill’s `SKILL.md` in `.agents/skills/<name>/` (Claude Code also lists it
+automatically). Repo rules win over a skill.
+
+| When you are doing this | Read this skill first |
+|---|---|
+| Writing or reviewing React pages, re-renders, data fetching (ignore its Next.js/server advice) | `react-best-practices` |
+| Designing or refactoring a component’s props and structure | `composition-patterns` |
+| Social posts and calendars | `social` |
+| Campaign, offer or store copy | `copywriting` |
+
+**Design work:** the screen canvas for all apps is `docs/design/` — start at its `README.md`.
+
+What is installed, what was rejected and why: `docs/ecosystem/AGENT-SKILLS.md`.
+
 ## Git
 
 - Commit **explicit paths**. Never `git add -A` — that is how the scratch files and `.env` got in.

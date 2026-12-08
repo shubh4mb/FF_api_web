@@ -39,6 +39,7 @@ means five edits. If a third client needs the same helper, that is the signal to
 | [PRINCIPLES.md](PRINCIPLES.md) | The non-negotiable engineering rules, and the git hooks that enforce them |
 | [TESTING.md](TESTING.md) | Test stack and expectations per repo; mandatory for new work, gradual for existing |
 | [VERIFY.md](VERIFY.md) | The post-build verification protocol — real user flows, after the tests pass |
+| [AGENT-SKILLS.md](AGENT-SKILLS.md) | Which agent skills are installed, which were rejected and why, and what works in Antigravity |
 
 ## Analysis reports
 
