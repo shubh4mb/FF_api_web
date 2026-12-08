@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import ProductFlat from '../../models/productFlat.model.js';
 import Warehouse from '../../models/warehouse.model.js';
 import Merchant from '../../models/merchant.model.js';
@@ -7,13 +8,17 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { generateColorVariantId } from '../../utils/variantAdapter.js';
 import { isBackendInTestMode, getTestMerchant } from "../../helperFns/testModeHelper.js";
-import { buildGenderVariants } from "../../helperFns/nearbyStoreHelper.js";
+import {
+  buildGenderVariants,
+  LIVE_WAREHOUSE_QUERY,
+  isWarehouseLive,
+} from "../../helperFns/nearbyStoreHelper.js";
 
 /**
- * Helper: check if a warehouse is currently active and serving the user's zone.
+ * Helper: check if a warehouse is currently active and online.
  */
 const getActiveWarehouse = async (warehouseId) => {
-  return Warehouse.findOne({ _id: warehouseId, isActive: true }).lean();
+  return Warehouse.findOne({ _id: warehouseId, ...LIVE_WAREHOUSE_QUERY }).lean();
 };
 
 /**
@@ -48,10 +53,21 @@ export const getWarehouseMerchants = asyncHandler(async (req, res) => {
     return res.status(200).json({ merchants: [] });
   }
 
+  const liveNearbyWarehouses = await Warehouse.find({
+    _id: { $in: req.nearbyWarehouseIds },
+    ...LIVE_WAREHOUSE_QUERY,
+  })
+    .select('_id')
+    .lean();
+  const liveNearbyIds = liveNearbyWarehouses.map((w) => w._id);
+  if (liveNearbyIds.length === 0) {
+    return res.status(200).json({ merchants: [] });
+  }
+
   const query = {
     isVerified: true,
     warehouseStatus: 'approved',
-    assignedWarehouseIds: { $in: req.nearbyWarehouseIds },
+    assignedWarehouseIds: { $in: liveNearbyIds },
     status: { $nin: ['suspended', 'rejected'] }
   };
 
@@ -64,7 +80,7 @@ export const getWarehouseMerchants = asyncHandler(async (req, res) => {
     .select('_id shopName logo genderCategory isOnline rating reviewCount warehouseAssignments assignedWarehouseIds')
     .lean();
 
-  const nearbyWhIdsSet = new Set(req.nearbyWarehouseIds.map(id => id.toString()));
+  const nearbyWhIdsSet = new Set(liveNearbyIds.map(id => id.toString()));
   const activeMerchants = merchants.filter(m => {
     const assignments = m.warehouseAssignments || [];
     const relevantAssignments = assignments.filter(wa => {
@@ -86,10 +102,23 @@ export const getWarehouseMerchants = asyncHandler(async (req, res) => {
  * List warehouse products for the customer home screen.
  */
 export const getWarehouseProducts = asyncHandler(async (req, res) => {
-  const { gender, categoryId, subCategoryId, page = 1, limit = 20 } = req.query;
+  const { gender, categoryId, subCategoryId, warehouseId, page = 1, limit = 20 } = req.query;
+
+  const liveWarehouses = await Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean();
+  let liveWarehouseIds = liveWarehouses.map((w) => w._id);
+
+  if (warehouseId && mongoose.Types.ObjectId.isValid(warehouseId)) {
+    const reqWhStr = warehouseId.toString();
+    liveWarehouseIds = liveWarehouseIds.filter((id) => id.toString() === reqWhStr);
+  }
+
+  if (liveWarehouseIds.length === 0) {
+    return res.status(200).json({ products: [], page: Number(page), limit: Number(limit) });
+  }
 
   const filter = {
-    $or: [{ source: 'warehouse' }, { warehouseId: { $exists: true, $ne: null } }],
+    source: 'warehouse',
+    warehouseId: { $in: liveWarehouseIds },
     isActive: { $ne: false },
     isDeleted: { $ne: true },
     isVerified: true,
@@ -189,7 +218,7 @@ export const getWarehouseProductDetail = asyncHandler(async (req, res) => {
   })
     .populate('brandId', 'name logo')
     .populate('merchantId', 'shopName logo address isOnline isZoneLive fulfillmentType isWarehouse warehouseName')
-    .populate('warehouseId', 'name code supportsTryAndBuy supportsCourier operatingHours')
+    .populate('warehouseId', 'name code supportsTryAndBuy supportsCourier operatingHours isActive isOnline')
     .populate('categoryId', 'name')
     .populate('subCategoryId', 'name')
     .populate('attributes.attributeId', 'name')
@@ -199,14 +228,23 @@ export const getWarehouseProductDetail = asyncHandler(async (req, res) => {
     return res.status(404).json({ message: 'Warehouse product not found' });
   }
 
+  const warehouse = flatProductDoc.warehouseId;
+  if (warehouse && !isWarehouseLive(warehouse)) {
+    return res.status(404).json({ message: 'This warehouse is currently offline' });
+  }
+  if (!warehouse) {
+    const hasLiveWarehouse = await Warehouse.exists(LIVE_WAREHOUSE_QUERY);
+    if (!hasLiveWarehouse) {
+      return res.status(404).json({ message: 'This warehouse is currently offline' });
+    }
+  }
+
   const siblings = await ProductFlat.find({
     styleGroupId: flatProductDoc.styleGroupId,
     _id: { $ne: flatProductDoc._id },
     isActive: true,
     isDeleted: { $ne: true }
   });
-
-  const warehouse = flatProductDoc.warehouseId;
 
   // Check if same product is also available in a nearby live merchant store
   let availableInShop = false;

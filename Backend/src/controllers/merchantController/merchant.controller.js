@@ -1,5 +1,7 @@
 import Merchant from "../../models/merchant.model.js";
+import Warehouse from "../../models/warehouse.model.js";
 import { isBackendInTestMode, isTestMerchant } from "../../helperFns/testModeHelper.js";
+import { isWarehouseLive } from "../../helperFns/nearbyStoreHelper.js";
 
 export const addMerchant = async (req, res) => {
   console.log("ih");
@@ -35,6 +37,17 @@ export const getMerchantById = async (req, res) => {
       merchantObj.isStoreActive = true;
       merchantObj.isOnline = true;
       merchantObj.rejectionReason = "";
+      return res.status(200).json({ merchant: merchantObj });
+    }
+
+    if (merchant.accountType === 'warehouse' && merchant.warehouseId) {
+      const merchantObj = merchant.toObject ? merchant.toObject() : { ...merchant };
+      const warehouse = await Warehouse.findById(merchant.warehouseId).select('isActive isOnline name').lean();
+      if (warehouse && !isWarehouseLive(warehouse)) {
+        merchantObj.isOnline = false;
+      }
+      merchantObj.warehouseIsActive = warehouse ? warehouse.isActive !== false : false;
+      merchantObj.warehouseIsOnline = warehouse ? isWarehouseLive(warehouse) : false;
       return res.status(200).json({ merchant: merchantObj });
     }
 

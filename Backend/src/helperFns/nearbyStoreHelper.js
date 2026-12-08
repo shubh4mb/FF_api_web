@@ -162,15 +162,78 @@ export const partitionStoreCards = (merchants = []) => {
 };
 
 /**
+ * MongoDB query filter matching warehouses that are both admin-active and operationally online.
+ * Single source of truth used across nearby discovery, catalog filtering, and checkout.
+ */
+export const LIVE_WAREHOUSE_QUERY = Object.freeze({
+  isActive: true,
+  isOnline: { $ne: false },
+});
+
+/**
+ * Checks whether a warehouse document is currently live (active and online).
+ *
+ * @param {object|null|undefined} warehouse
+ * @returns {boolean}
+ */
+export const isWarehouseLive = (warehouse) => {
+  if (!warehouse || typeof warehouse !== 'object') return false;
+  return warehouse.isActive !== false && warehouse.isOnline !== false;
+};
+
+/**
+ * Builds `$nor` exclusion clauses so offline/inactive warehouses and paused brand-warehouse
+ * pairs never leak into product catalog queries.
+ * When `activeWarehouseIds` is empty, ALL warehouse-sourced products are excluded.
+ *
+ * @param {Array} activeWarehouseIds
+ * @param {Array<{ merchantId: *, warehouseId: * }>} deactivatedWarehousePairs
+ * @returns {Array<object>}
+ */
+export const buildWarehouseExclusionConditions = (
+  activeWarehouseIds = [],
+  deactivatedWarehousePairs = []
+) => {
+  const exclusions = [];
+
+  if (Array.isArray(activeWarehouseIds) && activeWarehouseIds.length > 0) {
+    exclusions.push({
+      warehouseId: { $exists: true, $ne: null, $nin: activeWarehouseIds },
+    });
+  } else {
+    exclusions.push(
+      { warehouseId: { $exists: true, $ne: null } },
+      { source: 'warehouse' }
+    );
+  }
+
+  for (const pair of deactivatedWarehousePairs || []) {
+    if (pair?.merchantId && pair?.warehouseId) {
+      exclusions.push({
+        merchantId: pair.merchantId,
+        warehouseId: pair.warehouseId,
+      });
+    }
+  }
+
+  return exclusions;
+};
+
+/**
  * Resolves the primary active warehouse ID for a merchant (preferring a nearby warehouse).
  * Used by the Customer App to redirect a warehouse-partner tap to the warehouse hub page
  * with that partner pre-selected.
  *
  * @param {object} merchant
  * @param {Set<string>} nearbyWarehouseIdSet
+ * @param {Set<string>|null} [liveWarehouseIdSet]
  * @returns {string|null}
  */
-export const resolvePrimaryWarehouseId = (merchant, nearbyWarehouseIdSet) => {
+export const resolvePrimaryWarehouseId = (
+  merchant,
+  nearbyWarehouseIdSet,
+  liveWarehouseIdSet = null
+) => {
   const assignedIds = Array.isArray(merchant?.assignedWarehouseIds)
     ? merchant.assignedWarehouseIds
     : [];
@@ -191,7 +254,11 @@ export const resolvePrimaryWarehouseId = (merchant, nearbyWarehouseIdSet) => {
 
   const activeIds = assignedIds
     .map((id) => (id?._id || id)?.toString())
-    .filter((id) => Boolean(id) && isActiveAssignment(id));
+    .filter((id) => {
+      if (!id || !isActiveAssignment(id)) return false;
+      if (liveWarehouseIdSet && !liveWarehouseIdSet.has(id)) return false;
+      return true;
+    });
 
   if (activeIds.length === 0) {
     return null;

@@ -7,7 +7,11 @@
 import mongoose from "mongoose";
 import { redis } from "../config/redisConfig.js";
 import { filterMerchantsByRoadDistance } from "../helperFns/geoHelpers.js";
-import { isConsignmentMerchantNearby, splitMerchantsByFulfillment } from "../helperFns/nearbyStoreHelper.js";
+import {
+  isConsignmentMerchantNearby,
+  splitMerchantsByFulfillment,
+  LIVE_WAREHOUSE_QUERY,
+} from "../helperFns/nearbyStoreHelper.js";
 import AppConfig from "../models/appConfig.model.js";
 import Warehouse from "../models/warehouse.model.js";
 import { isBackendInTestMode, getTestMerchant } from "../helperFns/testModeHelper.js";
@@ -100,7 +104,7 @@ export const resolveNearbyMerchants = async (req, res, next) => {
 
     if (!cachedWhIds) {
       const allWarehouses = await Warehouse.find({
-        isActive: true,
+        ...LIVE_WAREHOUSE_QUERY,
         "address.location.coordinates": { $exists: true },
       })
         .select("_id address.location")
@@ -195,7 +199,7 @@ export const resolveNearbyMerchants = async (req, res, next) => {
       if (!isNaN(lat) && !isNaN(lng)) {
         const Merchant = (await import("../models/merchant.model.js")).default;
         const allWarehouses = await Warehouse.find({
-          isActive: true,
+          ...LIVE_WAREHOUSE_QUERY,
           "address.location.coordinates": { $exists: true },
         }).select("_id address.location").lean();
         const nearbyWh = await filterMerchantsByRoadDistance(allWarehouses, [lng, lat], 7);

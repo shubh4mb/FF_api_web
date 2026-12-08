@@ -7,6 +7,7 @@
 | `error.middleware.js` | the terminal error handler; maps `ApiError` to a response |
 | `multer.js` | multipart upload handling before Cloudinary |
 | `otaUpload.middleware.js` | multipart upload handling for OTA JS bundles & assets |
+| `rateLimit.middleware.js` | dual IP (30/15m) + per-email (5/15m) rate limiter for email OTP endpoints |
 | `nearbyMerchants.middleware.js` | resolves merchants near the request's location for customer browsing |
 
 ## Gotchas

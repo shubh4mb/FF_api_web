@@ -8,15 +8,17 @@ import { notifyOrderEvent } from "../../helperFns/notificationHelper.js";
 import { clearRiderTimeout } from "../../helperFns/riderTimeoutHelper.js";
 import { inferZone } from "../../utils/zoneInfer.js";
 import { heartbeatSession, addOrderToSession } from "../../helperFns/onlineSessionHelper.js";
-import { calculateFinalBilling } from "../../helperFns/calculateFinalBilling.js";
 import ProductFlat from "../../models/productFlat.model.js";
 import { generateColorVariantId } from "../../utils/variantAdapter.js";
 import { uploadToCloudinary } from "../../config/cloudinary.config.js";
+import { recalculateOrderBilling } from "../../helperFns/postTrialOrderHelper.js";
+import { recordOfferUsage } from "../../services/offerEngine.js";
 import {
   cleanOrderId as normalizeOrderId,
   isRiderAssignedToOrder,
   getOrderTerminalGuardMessage,
   hasTrialEnded,
+  hasCustomerMadeSelection,
   sanitizeOrderForRider,
   normalizeReturnPhotoMeta,
 } from "../../helperFns/riderOrderFlowHelper.js";
@@ -225,7 +227,7 @@ export const verifyOtp = async (req, res) => {
     if (order.deliveryRiderStatus === "en_route_delivery" && order.orderStatus === "in_transit" && !order.otp) {
       return res.status(200).json({ message: "OTP verified successfully", order: sanitizeOrderForRider(order) });
     }
-    if (!otp || String(order.otp) !== String(otp).trim()) {
+    if (!order.otp || !otp || String(order.otp) !== String(otp).trim()) {
       return res.status(400).json({ message: "Invalid pickup OTP. Please verify the 4-digit code with the store." });
     }
     console.log(order, "order");
@@ -274,6 +276,15 @@ export const reachedCustomerLocation = async (req, res) => {
 
     if (!isRiderAssignedToOrder(order, req.riderId)) {
       return res.status(403).json({ message: "Not authorized for this order" });
+    }
+    if (order.deliveryRiderStatus === "at_delivery" && order.orderStatus === "in_transit") {
+      return res.status(200).json({ message: "Rider confirmed at customer location", order: sanitizeOrderForRider(order) });
+    }
+    const validPreDelivery =
+      order.orderStatus === "in_transit" ||
+      ["picked_up", "en_route_delivery", "at_delivery"].includes(order.deliveryRiderStatus);
+    if (!validPreDelivery) {
+      return res.status(400).json({ message: "Please verify Store Pickup OTP before arriving at customer location." });
     }
 
     // Use real delivery location from order instead of hardcoded coords
@@ -327,7 +338,14 @@ export const handOutProducts = async (req, res) => {
       });
     }
 
-    if (!otp || String(order.otp) !== String(otp).trim()) {
+    const validForHandover =
+      order.orderStatus === "in_transit" &&
+      ["picked_up", "en_route_delivery", "at_delivery"].includes(order.deliveryRiderStatus);
+    if (!validForHandover) {
+      return res.status(400).json({ message: "Cannot hand over package before confirming pickup and arrival at customer location." });
+    }
+
+    if (!order.otp || !otp || String(order.otp) !== String(otp).trim()) {
       return res.status(400).json({ message: "Invalid customer handover OTP. Please check the 4-digit code with the customer." });
     }
 
@@ -337,7 +355,7 @@ export const handOutProducts = async (req, res) => {
     order.customerDeliveryStatus = "try_your_fits";
     order.trialPhaseStart = new Date(); // Set start time to current time
     order.trialPhaseEnd = null; // Reset end time
-    order.trialPhaseDuration = 30; // Set trial phase duration (e.g., 30 minutes)
+    order.trialPhaseDuration = 10; // 10-minute free trial window
     //generate 4 digit otp
     const newOtp = Math.floor(1000 + Math.random() * 9000);
     order.otp = newOtp;
@@ -399,15 +417,19 @@ export const endTrialPhase = async (req, res) => {
       });
     }
 
-    const validStatuses = ["try_phase", "selection_made", "in_transit", "return_in_progress"];
-    const validRiderStatuses = ["try_phase", "at_delivery", "returning"];
-    if (!validStatuses.includes(order.orderStatus) && !validRiderStatuses.includes(order.deliveryRiderStatus)) {
+    const validStatuses = ["try_phase", "selection_made", "return_in_progress"];
+    const validRiderStatuses = ["try_phase", "returning"];
+    if (
+      !order.trialPhaseStart &&
+      !validStatuses.includes(order.orderStatus) &&
+      !validRiderStatuses.includes(order.deliveryRiderStatus)
+    ) {
       return res.status(400).json({
-        message: `Order is not in trial phase (current status: ${order.orderStatus}, rider status: ${order.deliveryRiderStatus})`
+        message: "Please verify Customer Handover OTP to start the trial before ending it."
       });
     }
 
-    if (!otp || String(order.otp) !== String(otp).trim()) {
+    if (!order.otp || !otp || String(order.otp) !== String(otp).trim()) {
       return res.status(400).json({ message: "Invalid OTP. Please enter the valid OTP from customer." });
     }
 
@@ -421,58 +443,15 @@ export const endTrialPhase = async (req, res) => {
 
     order.trialPhaseDuration = durationMinutes;
 
-    // Overtime penalty: ₹2/min over 10 mins (waived if freeWaiting or freeDelivery offer applied)
-    const hasFreeDeliveryOffer = Boolean(order.appliedOffers?.some(o => o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeDelivery = order.deliveryCharge === 0 || order.originalDeliveryCharge === 0;
-    const hasFreeDelivery = hasFreeDeliveryOffer || isInherentlyFreeDelivery;
-    const hasFreeReturn = Boolean(
-      hasFreeDelivery ||
-      order.appliedOffers?.some(o => o.freeReturn || o.freeDelivery || o.type === 'FREE_DELIVERY') ||
-      order.returnCharge === 0 ||
-      order.originalReturnCharge === 0
-    );
-    const hasFreeWaiting = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeWaiting || o.freeDelivery || o.type === 'FREE_DELIVERY'));
+    const { billing } = await recalculateOrderBilling({ order, trialEndFallback: now });
+    const overtimePenalty = billing.overtimePenalty;
+    const hasSelectionMade = hasCustomerMadeSelection(order);
 
-    let overtimePenalty = 0;
-    if (!hasFreeWaiting && durationMinutes > 10) {
-      overtimePenalty = (durationMinutes - 10) * 2;
-    }
-    order.overtimePenalty = overtimePenalty;
-
-    const acceptedSubtotal = (order.items || [])
-      .filter(i => i.status !== 'out_of_stock' && (i.tryStatus === 'accepted' || i.tryStatus === 'keep' || i.tryStatus === 'not-triable'))
-      .reduce((sum, i) => sum + (Number(i.price || 0) * (Number(i.quantity) || 1)), 0);
-    const hasSelectionMade = (order.items || []).some(i => ['accepted', 'keep', 'returned', 'return', 'not-triable'].includes(i.tryStatus));
-    const appliedOfferDiscount = (order.appliedOffers || []).reduce((sum, o) => sum + (Number(o.discountApplied) || 0), 0);
-    const discountToApply = (order.appliedOffers && order.appliedOffers.length > 0)
-      ? (hasSelectionMade ? Math.min(appliedOfferDiscount, acceptedSubtotal) : appliedOfferDiscount)
-      : (order.finalBilling?.discount || 0);
-
-    // Recalculate billing with overtime penalty
-    const billing = calculateFinalBilling({
-      orderItems: order.items,
-      deliveryCharge: hasFreeDelivery ? 0 : (order.originalDeliveryCharge ?? order.deliveryCharge ?? 60),
-      returnCharge: hasFreeReturn ? 0 : (order.originalReturnCharge ?? order.returnCharge ?? 40),
-      deliveryTip: order.finalBilling?.deliveryTip || 0,
-      trialPhaseStart: order.trialPhaseStart,
-      trialPhaseEnd: order.trialPhaseEnd,
-      discountToApply,
-      freeWaiting: hasFreeWaiting,
-      freeDelivery: hasFreeDelivery,
-      freeReturn: hasFreeReturn,
-    });
-
-    order.finalBilling = {
-      ...order.finalBilling,
-      ...billing,
-      overtimePenalty,
-      totalPayable: billing.totalPayable,
-    };
-
-    // If orderStatus was already selection_made or returning, preserve it
+    // If orderStatus was already selection_made or returning, preserve it;
+    // only mark customerDeliveryStatus as awaiting_payment once customer has selected items.
     if (order.orderStatus === "try_phase") {
       order.deliveryRiderStatus = "try_phase";
-      order.customerDeliveryStatus = "awaiting_payment";
+      order.customerDeliveryStatus = hasSelectionMade ? "awaiting_payment" : "try_your_fits";
     }
 
     // Clear OTP after successful verification so it cannot be reused
@@ -493,13 +472,21 @@ export const endTrialPhase = async (req, res) => {
       customerDeliveryStatus: order.customerDeliveryStatus,
     };
 
-    // Emit trialPhaseEnded event to all relevant rooms
-    io.to(cleanOrderId).emit('trialPhaseEnded', trialEndedPayload);
-    if (orderId && orderId !== cleanOrderId) {
-      io.to(orderId).emit('trialPhaseEnded', trialEndedPayload);
-    }
-    if (order._id && String(order._id) !== cleanOrderId) {
-      io.to(String(order._id)).emit('trialPhaseEnded', trialEndedPayload);
+    // Emit trialPhaseEnded event to all relevant rooms (order + user)
+    if (io) {
+      io.to(cleanOrderId).emit('trialPhaseEnded', trialEndedPayload);
+      if (orderId && orderId !== cleanOrderId) {
+        io.to(orderId).emit('trialPhaseEnded', trialEndedPayload);
+      }
+      if (order._id && String(order._id) !== cleanOrderId) {
+        io.to(String(order._id)).emit('trialPhaseEnded', trialEndedPayload);
+      }
+      const userId = order.userId?._id ? order.userId._id.toString() : order.userId?.toString();
+      if (userId) {
+        const cleanUserId = String(userId).replace(/^["']|["']$/g, '').trim();
+        io.to(`user:${cleanUserId}`).emit('trialPhaseEnded', trialEndedPayload);
+        io.to(cleanUserId).emit('trialPhaseEnded', trialEndedPayload);
+      }
     }
 
     return res.status(200).json({
@@ -507,7 +494,7 @@ export const endTrialPhase = async (req, res) => {
       trialPhaseDurationMinutes: durationMinutes,
       overtimePenalty,
       finalBilling: order.finalBilling,
-      order,
+      order: sanitizeOrderForRider(order),
     });
   } catch (error) {
     console.error("Error ending trial phase:", error);
@@ -522,7 +509,19 @@ export const verifyOtpOnReturn = async (req, res) => {
 
     const order = await findAnyOrderById(cleanOrderId);
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (String(order.otp) !== String(otp)) return res.status(400).json({ message: "Invalid OTP" });
+    const terminalMsg = getOrderTerminalGuardMessage(order);
+    if (terminalMsg) {
+      return res.status(400).json({ message: terminalMsg });
+    }
+    if (!isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ message: "Not authorized for this order" });
+    }
+    if (order.paymentStatus !== "paid") {
+      return res.status(400).json({ message: "Customer payment must be completed before starting return." });
+    }
+    if (!order.otp || !otp || String(order.otp) !== String(otp).trim()) {
+      return res.status(400).json({ message: "Invalid OTP" });
+    }
 
     order.deliveryRiderStatus = "returning";
     order.orderStatus = "return_in_progress";
@@ -571,6 +570,22 @@ export const reachedReturnMerchant = async (req, res) => {
       return res.status(403).json({ message: "Not authorized for this order" });
     }
 
+    const recoverySettled = ["paid_online", "paid_via_qr", "paid_cash", "absorbed"].includes(
+      order.deliveryFeeRecovery?.status
+    );
+    if (order.paymentStatus !== "paid" && !recoverySettled) {
+      return res.status(400).json({ message: "Customer payment must be settled before returning to merchant." });
+    }
+    const hasReturnedItems = (order.items || []).some(
+      (i) => i.status !== "out_of_stock" && i.tryStatus === "returned"
+    );
+    if (!hasReturnedItems) {
+      return res.status(400).json({ message: "No returned items found on this order." });
+    }
+    if (!order.photoVerified && !(Array.isArray(order.returnPhotos) && order.returnPhotos.length > 0)) {
+      return res.status(400).json({ message: "Please upload return verification photos before heading back to the merchant." });
+    }
+
     // Generate a return OTP for merchant to verify the return handover (preserve existing if already generated)
     if (!order.otp) {
       order.otp = Math.floor(1000 + Math.random() * 9000);
@@ -580,9 +595,9 @@ export const reachedReturnMerchant = async (req, res) => {
     if (latitude != null && longitude != null && order.pickupLocation?.coordinates?.length === 2) {
       const [merchantLng, merchantLat] = order.pickupLocation.coordinates;
       const distance = getDistance(latitude, longitude, merchantLat, merchantLng);
-      if (distance > 300) {
+      if (distance > 500) {
         return res.status(400).json({
-          message: `Rider is ${Math.round(distance)}m from merchant — must be within 300m`,
+          message: `Rider is ${Math.round(distance)}m from merchant — must be within 500m`,
           distanceMeters: Math.round(distance),
         });
       }
@@ -628,7 +643,10 @@ export const verifyMerchantReturnOtp= async (req, res) => {
         order: sanitizeOrderForRider(order),
       });
     }
-    if (!otp || String(order.otp) !== String(otp).trim()) {
+    if (order.deliveryRiderStatus !== "at_merchant_return") {
+      return res.status(400).json({ message: "Please confirm arrival at the merchant store first." });
+    }
+    if (!order.otp || !otp || String(order.otp) !== String(otp).trim()) {
       return res.status(400).json({ message: "Invalid return OTP. Please verify the 4-digit code with the merchant." });
     }
 
@@ -719,7 +737,7 @@ export const verifyMerchantReturnOtp= async (req, res) => {
 
 export const updateRiderLocation = async (req, res) => {
   try {
-    const { lat, lng } = req.body;
+    const { lat, lng, orderId: bodyOrderId } = req.body;
     const riderId = req.riderId;
 
     if (!riderId || lat == null || lng == null) {
@@ -729,17 +747,40 @@ export const updateRiderLocation = async (req, res) => {
     const currentMeta = await getRiderMeta(riderId.toString());
     const zoneId = await inferZone(lat, lng);
 
-    let assignedOrderId = currentMeta?.assignedOrderId || "";
+    let assignedOrderId = normalizeOrderId(currentMeta?.assignedOrderId || bodyOrderId || "");
+    let assignedOrderUserId = null;
+
     if (!assignedOrderId) {
-      const rider = await deliveryRiderModel.findById(riderId);
+      const rider = await deliveryRiderModel.findById(riderId).select("currentOrderId").lean();
       if (rider?.currentOrderId) {
         assignedOrderId = rider.currentOrderId.toString();
       }
     }
 
+    if (assignedOrderId) {
+      try {
+        const activeOrder = await Order.findById(assignedOrderId)
+          .select("orderStatus deliveryRiderStatus userId deliveryRiderId")
+          .lean();
+        const isTerminal =
+          !activeOrder ||
+          ["completed", "cancelled", "rejected"].includes(activeOrder.orderStatus) ||
+          ["completed", "cancelled"].includes(activeOrder.deliveryRiderStatus);
+        if (isTerminal) {
+          assignedOrderId = "";
+        } else {
+          assignedOrderUserId = activeOrder.userId?._id
+            ? activeOrder.userId._id.toString()
+            : activeOrder.userId?.toString() || null;
+        }
+      } catch {
+        assignedOrderId = "";
+      }
+    }
+
     const newMeta = {
       isOnline: true,
-      isBusy: !!assignedOrderId || currentMeta?.isBusy === "true" || currentMeta?.isBusy === true,
+      isBusy: !!assignedOrderId,
       socketId: currentMeta?.socketId || "",
       lastSeenAt: Date.now(),
       zoneId,
@@ -758,20 +799,26 @@ export const updateRiderLocation = async (req, res) => {
     // Update online session heartbeat
     await heartbeatSession(riderId.toString());
 
-    // Emit live updates to any socket rooms
+    // Emit live updates to any socket rooms (order room + customer user room)
     if (req.io) {
       if (!newMeta.isBusy && !newMeta.assignedOrderId) {
         req.io.emit(`riderAvailable:${zoneId}`, { zoneId, riderId: riderId.toString() });
       }
 
-      const assignedOrderId = newMeta.assignedOrderId;
       if (assignedOrderId) {
-        req.io.to(assignedOrderId).emit("riderLocationUpdate", {
+        const locPayload = {
+          orderId: assignedOrderId,
           riderId: riderId.toString(),
           lat,
           lng,
           ts: Date.now(),
-        });
+        };
+        req.io.to(assignedOrderId).emit("riderLocationUpdate", locPayload);
+        if (assignedOrderUserId) {
+          const cleanUserId = normalizeOrderId(assignedOrderUserId);
+          req.io.to(`user:${cleanUserId}`).emit("riderLocationUpdate", locPayload);
+          req.io.to(cleanUserId).emit("riderLocationUpdate", locPayload);
+        }
       }
     }
 
@@ -851,6 +898,30 @@ export const getActiveOrder = async (req, res) => {
   } catch (error) {
     console.error("Error in getActiveOrder:", error);
     return res.status(500).json({ message: "Error fetching active order" });
+  }
+};
+
+/**
+ * Fetch current status of a specific order assigned to this rider (including terminal states
+ * like completed/cancelled) so post-handover payment checks never mistake completion for cancellation.
+ */
+export const getOrderStatusForRider = async (req, res) => {
+  try {
+    const cleanId = normalizeOrderId(req.params.orderId);
+    if (!cleanId) {
+      return res.status(400).json({ success: false, message: "orderId is required" });
+    }
+    const order = await findAnyOrderPopulated(cleanId);
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+    if (!isRiderAssignedToOrder(order, req.riderId)) {
+      return res.status(403).json({ success: false, message: "Not authorized for this order" });
+    }
+    return res.status(200).json({ success: true, order: sanitizeOrderForRider(order) });
+  } catch (error) {
+    console.error("Error in getOrderStatusForRider:", error);
+    return res.status(500).json({ success: false, message: "Error fetching order status" });
   }
 };
 
@@ -1019,6 +1090,13 @@ export const confirmCashCollection = async (req, res) => {
       return res.status(403).json({ message: "You are not assigned to this order" });
     }
 
+    if (!order.trialPhaseEnd && !hasTrialEnded(order)) {
+      return res.status(400).json({ message: "Please verify the Customer Trial Completion OTP before confirming payment." });
+    }
+    if (!hasCustomerMadeSelection(order) && !(order.deliveryFeeRecovery?.required && order.deliveryFeeRecovery?.status === "pending")) {
+      return res.status(400).json({ message: "Customer must select Keep/Return items before confirming payment." });
+    }
+
     // Idempotent guard: never double-deduct stock or overwrite online payment if already paid
     if (order.paymentStatus === "paid") {
       const existingReturns = (order.items || []).some((i) => i.status !== "out_of_stock" && i.tryStatus === "returned");
@@ -1108,6 +1186,24 @@ export const confirmCashCollection = async (req, res) => {
 
     await order.save();
 
+    // Record offer usage idempotently for any offers applied to this order
+    if (order.userId && order.appliedOffers && order.appliedOffers.length > 0) {
+      const orderModelName = order.constructor?.modelName || "Order";
+      for (const offer of order.appliedOffers) {
+        if (offer.offerId) {
+          recordOfferUsage(
+            order.userId,
+            offer.offerId,
+            order._id,
+            orderModelName,
+            offer.discountApplied || 0
+          ).catch((err) =>
+            console.error("Offer usage recording error in confirmCashCollection (non-fatal):", err.message)
+          );
+        }
+      }
+    }
+
     const io = req.io || getIO();
     emitOrderUpdate(io, cleanOrderId, order);
 
@@ -1120,12 +1216,20 @@ export const confirmCashCollection = async (req, res) => {
       customerDeliveryStatus: order.customerDeliveryStatus,
     };
 
-    io.to(cleanOrderId).emit('cashCollected', cashCollectedPayload);
-    if (rawOrderId && rawOrderId !== cleanOrderId) {
-      io.to(rawOrderId).emit('cashCollected', cashCollectedPayload);
-    }
-    if (order._id && String(order._id) !== cleanOrderId) {
-      io.to(String(order._id)).emit('cashCollected', cashCollectedPayload);
+    if (io) {
+      io.to(cleanOrderId).emit('cashCollected', cashCollectedPayload);
+      if (rawOrderId && rawOrderId !== cleanOrderId) {
+        io.to(rawOrderId).emit('cashCollected', cashCollectedPayload);
+      }
+      if (order._id && String(order._id) !== cleanOrderId) {
+        io.to(String(order._id)).emit('cashCollected', cashCollectedPayload);
+      }
+      const userId = order.userId?._id ? order.userId._id.toString() : order.userId?.toString();
+      if (userId) {
+        const cleanUserId = String(userId).replace(/^["']|["']$/g, '').trim();
+        io.to(`user:${cleanUserId}`).emit('cashCollected', cashCollectedPayload);
+        io.to(cleanUserId).emit('cashCollected', cashCollectedPayload);
+      }
     }
 
     notifyOrderEvent("customer", "payment_confirmed", {
@@ -1222,6 +1326,12 @@ export const uploadReturnPhotos = async (req, res) => {
       io.to(cleanOrderId).emit("photoVerified", photoPayload);
       if (order.deliveryRiderId) {
         io.to(`rider:${order.deliveryRiderId.toString()}`).emit("photoVerified", photoPayload);
+      }
+      const userId = order.userId?._id ? order.userId._id.toString() : order.userId?.toString();
+      if (userId) {
+        const cleanUserId = String(userId).replace(/^["']|["']$/g, '').trim();
+        io.to(`user:${cleanUserId}`).emit("photoVerified", photoPayload);
+        io.to(cleanUserId).emit("photoVerified", photoPayload);
       }
     }
 

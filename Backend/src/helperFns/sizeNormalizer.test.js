@@ -7,6 +7,9 @@ test("normalizeSize strips all whitespace and upper-cases", () => {
   assert.equal(normalizeSize("30-23 cm"), "30-23CM");
   assert.equal(normalizeSize("UK 8"), "UK8");
   assert.equal(normalizeSize("Free"), "FREE");
+  assert.equal(normalizeSize("FS"), "FREESIZE");
+  assert.equal(normalizeSize("fs"), "FREESIZE");
+  assert.equal(normalizeSize(" f s "), "FREESIZE");
 });
 
 test("normalizeSize collapses the variants that used to collide on productCode", () => {

@@ -11,6 +11,11 @@ import ProductFlat from '../../models/productFlat.model.js';
 import { generateColorVariantId } from '../../utils/variantAdapter.js';
 import Warehouse from '../../models/warehouse.model.js';
 import { isBackendInTestMode, isTestMerchant } from '../../helperFns/testModeHelper.js';
+import { isWarehouseLive } from '../../helperFns/nearbyStoreHelper.js';
+import { normalizeSize } from '../../helperFns/sizeNormalizer.js';
+
+const matchesSize = (docSize, targetSize) =>
+  docSize === targetSize || normalizeSize(docSize) === normalizeSize(targetSize);
 
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', '4XL', '5XL', 'FREE', 'ONESIZE'];
 const sortSizesHelper = (a, b) => {
@@ -48,13 +53,13 @@ export const addToCart = async (req, res) => {
         ...(mongoose.Types.ObjectId.isValid(productId) ? [{ _id: productId }] : []),
         ...(mongoose.Types.ObjectId.isValid(variantId) ? [{ _id: variantId }] : []),
       ],
-      size: size,
       isDeleted: { $ne: true }
     }).populate('categoryId');
-    const matchedDoc = matchingFlatVariants.find(v => 
+    const sizeMatches = matchingFlatVariants.filter(v => matchesSize(v.size, size));
+    const matchedDoc = sizeMatches.find(v => 
       v._id.toString() === variantId ||
       generateColorVariantId(v.styleGroupId || productId, v.color?.name) === variantId
-    ) || matchingFlatVariants[0];
+    ) || sizeMatches[0];
 
     if (!matchedDoc) {
       return res.status(404).json({ message: "Product not found" });
@@ -199,14 +204,14 @@ export const getCartCount = async (req, res) => {
     for (const item of cart.items) {
         if (!item.productId) continue;
         const styleGroupId = item.productId.toString();
-        const siblings = await ProductFlat.find({
+        const allSiblings = await ProductFlat.find({
           $or: [
             { styleGroupId },
             ...(mongoose.Types.ObjectId.isValid(styleGroupId) ? [{ _id: styleGroupId }] : [])
           ],
-          size: item.size,
           isDeleted: { $ne: true }
         }).lean();
+        const siblings = allSiblings.filter(v => matchesSize(v.size, item.size));
         const matched = siblings.find(
           (v) => v._id.toString() === item.variantId.toString() || generateColorVariantId(styleGroupId, v.color?.name) === item.variantId.toString()
         ) || siblings[0];
@@ -257,12 +262,12 @@ export const getCart = async (req, res) => {
       if (!item.productId && !item.warehouseProductId) continue;
 
       if (item.source === 'warehouse') {
-        const whProduct = (item.size ? await ProductFlat.findOne({
-          $or: [{ styleGroupId: item.warehouseProductId }, { _id: item.variantId }],
-          size: item.size
-        }).lean() : null) || await ProductFlat.findOne({
+        const whCandidates = await ProductFlat.find({
           $or: [{ styleGroupId: item.warehouseProductId }, { _id: item.variantId }]
         }).lean();
+        const whProduct = (item.size
+          ? whCandidates.find(v => matchesSize(v.size, item.size))
+          : null) || whCandidates[0] || null;
         if (whProduct) {
           const available = Math.max(0, (whProduct.stock || 0) - (whProduct.reservedStock || 0));
           item.productId = whProduct;
@@ -308,18 +313,18 @@ export const getCart = async (req, res) => {
       }
 
       const styleGroupId = item.productId.toString();
-      const siblings = await ProductFlat.find({
+      const allSiblings = await ProductFlat.find({
         $or: [
           { styleGroupId },
           ...(mongoose.Types.ObjectId.isValid(styleGroupId) ? [{ _id: styleGroupId }] : [])
         ],
-        size: item.size,
         isDeleted: { $ne: true }
       })
         .populate('categoryId')
         .populate('subCategoryId')
         .populate('brandId')
         .lean();
+      const siblings = allSiblings.filter(v => matchesSize(v.size, item.size));
       if (siblings.length > 0) {
         const matched = siblings.find(
           (v) => v._id.toString() === item.variantId.toString() || generateColorVariantId(styleGroupId, v.color?.name) === item.variantId.toString()
@@ -395,8 +400,13 @@ export const getCart = async (req, res) => {
     }
 
     let defaultWarehouse = null;
+    const liveWarehouseMap = new Map();
     if (cart.items.some(i => i.source === 'warehouse')) {
-      defaultWarehouse = await Warehouse.findOne({ isActive: true }).lean();
+      const allWh = await Warehouse.find({}).select('_id address isActive isOnline').lean();
+      for (const w of allWh) {
+        liveWarehouseMap.set(w._id.toString(), w);
+      }
+      defaultWarehouse = allWh.find(w => isWarehouseLive(w)) || null;
     }
 
     const merchantGroupMap = {};
@@ -406,13 +416,17 @@ export const getCart = async (req, res) => {
       let merchantKey = merchant?._id?.toString() || item.merchantId?.toString() || 'unknown';
 
       if (item.source === 'warehouse') {
+        const itemWh = item.warehouseId ? liveWarehouseMap.get(item.warehouseId.toString()) : defaultWarehouse;
+        const whOnline = itemWh ? isWarehouseLive(itemWh) : Boolean(defaultWarehouse);
         merchantKey = 'flashmart';
         merchant = {
           _id: 'flashmart',
           shopName: 'FF FlashMart',
-          isOnline: true,
+          isOnline: whOnline,
+          isActive: whOnline,
+          status: whOnline ? 'active' : 'offline',
           logo: null,
-          address: defaultWarehouse?.address || null,
+          address: (itemWh || defaultWarehouse)?.address || null,
         };
       }
       

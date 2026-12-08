@@ -153,21 +153,53 @@ export const toggleMerchantOnlineStatus = async (req, res) => {
     }
 
     const inTestMode = await isBackendInTestMode();
-    // Safety check: Only merchants in a Try & Buy zone can toggle online status
-    if (!merchant.zoneId && !inTestMode) {
+    const isWarehouseOperator = merchant.accountType === 'warehouse' && Boolean(merchant.warehouseId);
+    // Safety check: Only merchants in a Try & Buy zone (or warehouse operators) can toggle online status
+    if (!merchant.zoneId && !isWarehouseOperator && !inTestMode) {
       return res.status(403).json({
         success: false,
         message: "Online toggle is only available for merchants in Try & Buy zones."
       });
     }
 
-    merchant.isOnline = !!isOnline;
+    const nextOnline = !!isOnline;
+
+    if (isWarehouseOperator) {
+      const Warehouse = (await import("../../models/warehouse.model.js")).default;
+      const wh = await Warehouse.findById(merchant.warehouseId).select("isActive name").lean();
+      if (!wh || wh.isActive === false) {
+        return res.status(403).json({
+          success: false,
+          message: "This warehouse is deactivated by admin and cannot go online."
+        });
+      }
+
+      await Warehouse.findByIdAndUpdate(merchant.warehouseId, {
+        $set: { isOnline: nextOnline },
+      });
+
+      const { syncWarehouseOnlineState } = await import("../../helperFns/merchantFns.js");
+      await syncWarehouseOnlineState({
+        warehouseId: merchant.warehouseId,
+        isOnline: nextOnline,
+        warehouseName: wh.name || merchant.shopName,
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: `Warehouse is now ${nextOnline ? 'online' : 'offline'}`,
+        isOnline: nextOnline,
+        warehouseId: merchant.warehouseId,
+      });
+    }
+
+    merchant.isOnline = nextOnline;
     await merchant.save();
 
     // Sync to Redis
     try {
       const { setMerchantMeta } = await import("../../helperFns/merchantFns.js");
-      await setMerchantMeta(merchantId, { isOnline: String(!!isOnline) });
+      await setMerchantMeta(merchantId, { isOnline: String(nextOnline) });
     } catch (redisErr) {
       console.error("Failed to sync toggle to Redis:", redisErr);
     }

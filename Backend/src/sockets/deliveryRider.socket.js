@@ -225,12 +225,15 @@ export const registerDeliveryRiderSockets = (io, socket) => {
     // THIS IS THE MAGIC LINE — GET ZONE FROM YOUR DB
     const zoneId = await inferZone(lat, lng);
 
-    let assignedOrderId = orderIdIfAny || "";
-    if (!assignedOrderId && currentMeta?.assignedOrderId) {
+    let assignedOrderId = String(orderIdIfAny || currentMeta?.assignedOrderId || "").replace(/^["']|["']$/g, "").trim();
+    let assignedOrderUserId = null;
+    if (assignedOrderId) {
       try {
-        const checkOrder = await Order.findById(currentMeta.assignedOrderId).select("orderStatus deliveryRiderStatus");
-        if (checkOrder && !["completed", "cancelled"].includes(checkOrder.orderStatus) && !["completed", "cancelled"].includes(checkOrder.deliveryRiderStatus)) {
-          assignedOrderId = currentMeta.assignedOrderId;
+        const checkOrder = await Order.findById(assignedOrderId).select("orderStatus deliveryRiderStatus userId").lean();
+        if (checkOrder && !["completed", "cancelled", "rejected"].includes(checkOrder.orderStatus) && !["completed", "cancelled"].includes(checkOrder.deliveryRiderStatus)) {
+          assignedOrderUserId = checkOrder.userId?._id
+            ? checkOrder.userId._id.toString()
+            : checkOrder.userId?.toString() || null;
         } else {
           assignedOrderId = "";
         }
@@ -265,14 +268,21 @@ export const registerDeliveryRiderSockets = (io, socket) => {
       io.emit(`riderAvailable:${zoneId}`, { zoneId, riderId });
     }
 
-    // Send live location to customer if rider has an order
+    // Send live location to customer if rider has an order (order room + user room)
     if (assignedOrderId) {
-      io.to(assignedOrderId).emit("riderLocationUpdate", {
-        riderId,
+      const locPayload = {
+        orderId: assignedOrderId,
+        riderId: riderId.toString(),
         lat,
         lng,
         ts: Date.now(),
-      });
+      };
+      io.to(assignedOrderId).emit("riderLocationUpdate", locPayload);
+      if (assignedOrderUserId) {
+        const cleanUserId = String(assignedOrderUserId).replace(/^["']|["']$/g, "").trim();
+        io.to(`user:${cleanUserId}`).emit("riderLocationUpdate", locPayload);
+        io.to(cleanUserId).emit("riderLocationUpdate", locPayload);
+      }
     }
 
     io.to(`riderSocket:${riderId}`).emit("locationAck", { ok: true });

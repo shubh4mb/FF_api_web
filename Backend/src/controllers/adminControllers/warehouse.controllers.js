@@ -5,6 +5,11 @@ import bcrypt from 'bcryptjs';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
+import { isWarehouseLive } from '../../helperFns/nearbyStoreHelper.js';
+import {
+  invalidateNearbyWarehouseCache,
+  syncWarehouseOnlineState,
+} from '../../helperFns/merchantFns.js';
 
 /**
  * POST /admin/warehouse/create
@@ -44,6 +49,8 @@ export const createWarehouse = asyncHandler(async (req, res) => {
     supportsTryAndBuy: supportsTryAndBuy ?? true,
     supportsCourier: supportsCourier ?? true,
   });
+
+  await invalidateNearbyWarehouseCache();
 
   return res
     .status(201)
@@ -95,7 +102,7 @@ export const updateWarehouse = asyncHandler(async (req, res) => {
   const allowedFields = [
     'name', 'zoneIds', 'address', 'manager',
     'operatingHours', 'commissionRate',
-    'supportsTryAndBuy', 'supportsCourier', 'isActive',
+    'supportsTryAndBuy', 'supportsCourier', 'isActive', 'isOnline',
   ];
 
   const updates = {};
@@ -120,6 +127,16 @@ export const updateWarehouse = asyncHandler(async (req, res) => {
 
   if (!warehouse) throw new ApiError(404, 'Warehouse not found');
 
+  if (updates.isActive !== undefined || updates.isOnline !== undefined) {
+    await syncWarehouseOnlineState({
+      warehouseId: warehouse._id,
+      isOnline: isWarehouseLive(warehouse),
+      warehouseName: warehouse.name,
+    });
+  } else if (updates.address !== undefined || updates.zoneIds !== undefined) {
+    await invalidateNearbyWarehouseCache();
+  }
+
   return res
     .status(200)
     .json(new ApiResponse(200, { warehouse }, 'Warehouse updated successfully'));
@@ -132,11 +149,17 @@ export const updateWarehouse = asyncHandler(async (req, res) => {
 export const deleteWarehouse = asyncHandler(async (req, res) => {
   const warehouse = await Warehouse.findByIdAndUpdate(
     req.params.id,
-    { $set: { isActive: false } },
+    { $set: { isActive: false, isOnline: false } },
     { new: true }
   );
 
   if (!warehouse) throw new ApiError(404, 'Warehouse not found');
+
+  await syncWarehouseOnlineState({
+    warehouseId: warehouse._id,
+    isOnline: false,
+    warehouseName: warehouse.name,
+  });
 
   return res
     .status(200)
@@ -179,6 +202,7 @@ export const createWarehouseOperator = asyncHandler(async (req, res) => {
     accountType: 'warehouse',
     warehouseId: warehouse._id,
     isActive: true,
+    isOnline: isWarehouseLive(warehouse),
     isVerified: true,
     status: 'active',
     isRegistrationFeePaid: true, // no registration fee for warehouse operators

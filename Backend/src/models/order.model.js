@@ -98,6 +98,7 @@ const OrderSchema = new mongoose.Schema({
       'on_the_way',                // Rider is bringing items
       'try_your_fits',             // Customer trying clothes
       'awaiting_payment',          // Customer selecting items & paying
+      'in_progress',               // Payment handover in progress (COD)
       'completed',                 // Order complete
       'cancelled'                  // Order cancelled
     ],
@@ -128,6 +129,7 @@ const OrderSchema = new mongoose.Schema({
       'en_route_delivery',         // Heading to customer
       'at_delivery',               // Reached customer location
       'try_phase',                 // Waiting while customer tries
+      'collecting_cash',           // Customer chose Pay to Rider (COD/UPI)
       'returning',                 // Heading back to merchant with returns
       'at_merchant_return',        // Reached merchant for return handover
       'completed',                 // Rider done, freed
@@ -159,7 +161,9 @@ const OrderSchema = new mongoose.Schema({
     serviceGST: { type: Number, default: 0 },     // GST on service (delivery + tip)
     deliveryTip: { type: Number, default: 0 },    // Tip for delivery boy
     discount: { type: Number, default: 0 },       // Promo/coupon if any
+    overtimePenalty: { type: Number, default: 0 },// Extra trial waiting charge (>10 mins)
     deliveryCharge: { type: Number, default: 0 }, // Optional
+    returnCharge: { type: Number, default: 0 },   // Effective return charge
     totalPayable: { type: Number, default: 0 }    // Final amount to be paid
   },
   couponCode: { type: String, default: null },
@@ -168,9 +172,13 @@ const OrderSchema = new mongoose.Schema({
     title: String,
     description: String,
     couponCode: String,
+    type: { type: String },
+    requiresCoupon: { type: Boolean, default: false },
+    autoApply: { type: Boolean, default: false },
     scope: { type: String, enum: ['admin', 'merchant'] },
     discountType: { type: String, enum: ['flat', 'percentage'] },
     discountValue: Number,
+    maxDiscount: { type: Number, default: null },
     discountApplied: { type: Number, default: 0 },    // Actual ₹ deducted
     freeDelivery: { type: Boolean, default: false },
     freeReturn: { type: Boolean, default: false },

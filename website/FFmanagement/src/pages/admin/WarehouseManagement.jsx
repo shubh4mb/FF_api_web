@@ -65,6 +65,7 @@ const WarehouseManagement = () => {
   const [supportsTryAndBuy, setSupportsTryAndBuy] = useState(true);
   const [supportsCourier, setSupportsCourier] = useState(true);
   const [isActive, setIsActive] = useState(true);
+  const [isOnline, setIsOnline] = useState(true);
 
   useEffect(() => {
     fetchData();
@@ -111,6 +112,7 @@ const WarehouseManagement = () => {
     setSupportsTryAndBuy(true);
     setSupportsCourier(true);
     setIsActive(true);
+    setIsOnline(true);
     setIsModalOpen(true);
   };
 
@@ -144,6 +146,7 @@ const WarehouseManagement = () => {
     setSupportsTryAndBuy(wh.supportsTryAndBuy);
     setSupportsCourier(wh.supportsCourier);
     setIsActive(wh.isActive);
+    setIsOnline(wh.isOnline !== false);
     setIsModalOpen(true);
   };
 
@@ -181,7 +184,8 @@ const WarehouseManagement = () => {
       commissionRate: commissionRate !== '' ? parseFloat(commissionRate) : null,
       supportsTryAndBuy,
       supportsCourier,
-      isActive
+      isActive,
+      isOnline
     };
 
     try {
@@ -207,6 +211,17 @@ const WarehouseManagement = () => {
       fetchData();
     } catch (error) {
       toast.error('Failed to deactivate warehouse');
+    }
+  };
+
+  const handleToggleOnline = async (wh) => {
+    const nextOnline = !(wh.isOnline !== false);
+    try {
+      await updateWarehouse(wh._id, { isOnline: nextOnline });
+      toast.success(`${wh.name} is now ${nextOnline ? 'Online' : 'Offline'}`);
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to update warehouse status');
     }
   };
 
@@ -272,12 +287,25 @@ const WarehouseManagement = () => {
             warehouses.map((wh) => (
               <div 
                 key={wh._id} 
-                className={`bg-white rounded-2xl border ${wh.isActive ? 'border-slate-200' : 'border-rose-100 bg-rose-50/20'} shadow-sm p-6 space-y-4 hover:shadow-md transition-shadow relative overflow-hidden`}
+                className={`bg-white rounded-2xl border ${wh.isActive && wh.isOnline !== false ? 'border-slate-200' : 'border-rose-100 bg-rose-50/20'} shadow-sm p-6 space-y-4 hover:shadow-md transition-shadow relative overflow-hidden`}
               >
-                {!wh.isActive && (
+                {!wh.isActive ? (
                   <span className="absolute top-3 right-3 bg-rose-100 text-rose-700 text-xs px-2 py-0.5 rounded-full font-bold">
                     Inactive
                   </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleOnline(wh)}
+                    className={`absolute top-3 right-3 text-xs px-2.5 py-0.5 rounded-full font-bold transition-colors ${
+                      wh.isOnline !== false
+                        ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                        : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                    }`}
+                    title="Click to toggle Online / Offline in Customer App"
+                  >
+                    {wh.isOnline !== false ? 'Online' : 'Offline'}
+                  </button>
                 )}
                 
                 <div>
@@ -616,15 +644,26 @@ const WarehouseManagement = () => {
                     <span className="text-sm font-medium text-slate-700">Supports Courier Delivery</span>
                   </label>
                   {isEditMode && (
-                    <label className="flex items-center gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={isActive}
-                        onChange={(e) => setIsActive(e.target.checked)}
-                        className="w-4 h-4 rounded text-sky-500 focus:ring-sky-500 border-slate-300"
-                      />
-                      <span className="text-sm font-medium text-slate-700">Active</span>
-                    </label>
+                    <>
+                      <label className="flex items-center gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isActive}
+                          onChange={(e) => setIsActive(e.target.checked)}
+                          className="w-4 h-4 rounded text-sky-500 focus:ring-sky-500 border-slate-300"
+                        />
+                        <span className="text-sm font-medium text-slate-700">Active</span>
+                      </label>
+                      <label className="flex items-center gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isOnline}
+                          onChange={(e) => setIsOnline(e.target.checked)}
+                          className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500 border-slate-300"
+                        />
+                        <span className="text-sm font-medium text-slate-700">Online (Visible to Customers)</span>
+                      </label>
+                    </>
                   )}
                 </div>
               </div>

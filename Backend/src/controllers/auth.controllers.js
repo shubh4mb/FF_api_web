@@ -9,6 +9,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/ApiError.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { issueReferralCoupon } from '../helperFns/referralHelper.js';
+import { resolveResendOtpState, validateEmailOtpPurpose } from '../helperFns/emailOtpHelper.js';
 import { sendOtpEmail } from '../services/mail.service.js';
 
 // ── Twilio client (lazy init to fail gracefully if creds missing) ────
@@ -519,9 +520,24 @@ export const emailLogin = asyncHandler(async (req, res) => {
 export const resendEmailOtp = asyncHandler(async (req, res) => {
   const { email, purpose = 'email_register' } = req.body;
   const cleanEmail = validateEmail(email);
+  const validPurpose = validateEmailOtpPurpose(purpose);
 
-  const existingOtp = await OTPModel.findOne({ email: cleanEmail, purpose })
-    .sort({ createdAt: -1 });
+  const [existingOtp, user] = await Promise.all([
+    OTPModel.findOne({ email: cleanEmail, purpose: validPurpose }).sort({ createdAt: -1 }),
+    validPurpose === 'password_reset' ? User.findOne({ email: cleanEmail }).select('_id').lean() : null,
+  ]);
+
+  const { shouldSend, metadata } = resolveResendOtpState({
+    purpose: validPurpose,
+    existingOtp,
+    userExists: Boolean(user),
+  });
+
+  if (!shouldSend) {
+    return res.status(200).json(
+      new ApiResponse(200, { email: cleanEmail }, "If an account exists with this email, a reset code has been sent.")
+    );
+  }
 
   if (existingOtp) {
     const secondsSinceLast = (Date.now() - new Date(existingOtp.createdAt).getTime()) / 1000;
@@ -538,23 +554,21 @@ export const resendEmailOtp = asyncHandler(async (req, res) => {
     specialChars: false,
   });
 
-  const metadata = existingOtp?.metadata || null;
-
-  await OTPModel.deleteMany({ email: cleanEmail, purpose });
+  await OTPModel.deleteMany({ email: cleanEmail, purpose: validPurpose });
 
   await OTPModel.create({
     email: cleanEmail,
     otp,
-    purpose,
+    purpose: validPurpose,
     expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     attempts: 0,
     metadata,
   });
 
   try {
-    await sendOtpEmail(cleanEmail, otp, purpose);
+    await sendOtpEmail(cleanEmail, otp, validPurpose);
   } catch (error) {
-    await OTPModel.deleteMany({ email: cleanEmail, purpose });
+    await OTPModel.deleteMany({ email: cleanEmail, purpose: validPurpose });
     console.error("Email resend error:", error);
     throw new ApiError(500, "Failed to send verification email. Please try again later.");
   }

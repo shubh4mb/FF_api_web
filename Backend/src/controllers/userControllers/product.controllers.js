@@ -10,7 +10,13 @@ import { generateColorVariantId, convertToLegacyFormat } from '../../utils/varia
 import { body, validationResult } from 'express-validator'
 import { buildFlexibleSearchRegex } from '../../helperFns/searchHelper.js';
 import { isBackendInTestMode, getTestMerchant, isTestMerchant } from '../../helperFns/testModeHelper.js';
-import { buildGenderVariants } from '../../helperFns/nearbyStoreHelper.js';
+import {
+  buildGenderVariants,
+  LIVE_WAREHOUSE_QUERY,
+  isWarehouseLive,
+  buildWarehouseExclusionConditions,
+} from '../../helperFns/nearbyStoreHelper.js';
+import { filterAndPaginateMerchantCatalog } from '../../helperFns/merchantCatalogHelper.js';
 
 /**
  * Helper to fetch valid active catalog constraints:
@@ -50,7 +56,7 @@ export const getActiveCatalogFilters = async () => {
       status: 'active'
     }).select('_id shopName fulfillmentType assignedWarehouseIds warehouseAssignments isStoreActive').lean(),
     Brand.find({ isActive: false }).select('_id').lean(),
-    Warehouse.find({ isActive: true }).select('_id').lean()
+    Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean()
   ]);
 
   const activeMerchantIds = activeMerchants.map(m => m._id);
@@ -86,18 +92,10 @@ export const getActiveCatalogFilters = async () => {
     activeCatalogQuery.brandId = { $nin: inactiveBrandIds };
   }
 
-  const warehouseExclusionNor = [];
-  if (activeWarehouseIds.length > 0) {
-    warehouseExclusionNor.push({
-      warehouseId: { $exists: true, $ne: null, $nin: activeWarehouseIds }
-    });
-  }
-  for (const pair of deactivatedWarehousePairs) {
-    warehouseExclusionNor.push({
-      merchantId: pair.merchantId,
-      warehouseId: pair.warehouseId
-    });
-  }
+  const warehouseExclusionNor = buildWarehouseExclusionConditions(
+    activeWarehouseIds,
+    deactivatedWarehousePairs
+  );
 
   // If a merchant has their physical store hidden (or is warehouse-only), exclude their direct store products
   const hiddenStoreMerchantIds = activeMerchants
@@ -167,9 +165,9 @@ const flatToCardData = (flatProducts, req) => {
     const isWhNearby = whIdStr ? nearbyWhSet.has(whIdStr) : (isWh && nearbyWhSet.size > 0);
     const isMerchantNearby = merchantIdVal ? (req.nearbyMerchantIds?.some(id => id.toString() === merchantIdVal.toString()) || false) : false;
 
-    // For warehouse products, check warehouse active status and brand assignment in that warehouse
+    // For warehouse products, check warehouse active/online status and brand assignment in that warehouse
     if (isWh) {
-      if (warehouseObj && warehouseObj.isActive === false) {
+      if (warehouseObj && !isWarehouseLive(warehouseObj)) {
         continue;
       }
       if (whIdStr && Array.isArray(merchantObj?.warehouseAssignments)) {
@@ -189,7 +187,9 @@ const flatToCardData = (flatProducts, req) => {
       continue;
     }
 
-    const isStoreOnline = isWh ? true : (merchantObj?.isOnline !== undefined ? merchantObj.isOnline : true);
+    const isStoreOnline = isWh
+      ? (warehouseObj ? isWarehouseLive(warehouseObj) : true)
+      : (merchantObj?.isOnline !== undefined ? merchantObj.isOnline : true);
     const isInstantBuyable = isWh ? isWhNearby : calculateIsInstantBuyable(first.styleGroupId, merchantIdVal, req.nearbyMerchantIds, merchantObj || {});
     const isNearby = isWh ? isWhNearby : isMerchantNearby;
 
@@ -275,7 +275,7 @@ const buildNearbyTAndBFilter = async (req) => {
   const activeWarehouses = (req.nearbyWarehouseIds && req.nearbyWarehouseIds.length > 0)
     ? (await Warehouse.find({
       _id: { $in: req.nearbyWarehouseIds },
-      isActive: true
+      ...LIVE_WAREHOUSE_QUERY
     }).select('_id').lean()).map(w => w._id)
     : [];
 
@@ -311,7 +311,7 @@ export const newArrivals = async (req, res) => {
     const flatProducts = await ProductFlat.find(flatFilter)
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
       .populate('brandId', 'name isActive')
-      .populate('warehouseId', 'name isActive')
+      .populate('warehouseId', 'name isActive isOnline')
       .sort({ createdAt: -1 })
       .lean();
     return res.status(200).json(flatToCardData(flatProducts, req));
@@ -342,7 +342,7 @@ export const productsDetails = async (req, res) => {
       .populate('subCategoryId', 'name')
       .populate('subSubCategoryId', 'name')
       .populate('additionalCategoryIds', 'name parentId level')
-      .populate('warehouseId', 'name code supportsTryAndBuy supportsCourier operatingHours isActive')
+      .populate('warehouseId', 'name code supportsTryAndBuy supportsCourier operatingHours isActive isOnline')
       .populate({
         path: 'merchantId',
         select: 'shopName logo isVerified isActive status address isOnline isZoneLive fulfillmentType isWarehouse warehouseName warehouseAssignments',
@@ -389,7 +389,7 @@ export const productsDetails = async (req, res) => {
         isBrandActiveInWarehouse = false;
       }
     }
-    const isWarehouseActive = warehouseObj ? warehouseObj.isActive !== false : true;
+    const isWarehouseActive = warehouseObj ? isWarehouseLive(warehouseObj) : true;
 
     const isStoreInactive = isTest
       ? false
@@ -439,7 +439,7 @@ export const productsDetails = async (req, res) => {
         isDeleted: { $ne: true }
       }).populate('warehouseId').lean();
 
-      if (whTwin) {
+      if (whTwin && (!whTwin.warehouseId || isWarehouseLive(whTwin.warehouseId))) {
         isWarehouseAvailable = true;
         whId = whTwin.warehouseId?._id || whTwin.warehouseId || null;
         whName = whTwin.warehouseId?.name || "FlashFits Hub";
@@ -553,7 +553,7 @@ export const trendingProducts = async (req, res) => {
     const flatProducts = await ProductFlat.find(flatFilter)
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
       .populate('brandId', 'name isActive')
-      .populate('warehouseId', 'name isActive')
+      .populate('warehouseId', 'name isActive isOnline')
       .sort({ numReviews: -1, ratings: -1 })
       .lean();
     const cards = flatToCardData(flatProducts, req).slice(0, 15);
@@ -691,7 +691,7 @@ export const recommendedProducts = async (req, res) => {
           })
           .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
           .populate('brandId', 'name isActive')
-          .populate('warehouseId', 'name isActive')
+          .populate('warehouseId', 'name isActive isOnline')
           .sort({ ratings: -1, numReviews: -1, createdAt: -1 })
           .limit(8)
           .lean();
@@ -733,7 +733,7 @@ export const recommendedProducts = async (req, res) => {
           })
           .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
           .populate('brandId', 'name isActive')
-          .populate('warehouseId', 'name isActive')
+          .populate('warehouseId', 'name isActive isOnline')
           .limit(10).lean();
 
           for (const item of matchingDocs) {
@@ -763,7 +763,7 @@ export const recommendedProducts = async (req, res) => {
           })
           .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
           .populate('brandId', 'name isActive')
-          .populate('warehouseId', 'name isActive')
+          .populate('warehouseId', 'name isActive isOnline')
           .sort({ ratings: -1, numReviews: -1, createdAt: -1 })
           .limit(maxResults * 2)
           .lean();
@@ -800,7 +800,7 @@ export const recommendedProducts = async (req, res) => {
       let discoveryDocs = await ProductFlat.find(discoveryFilter)
         .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
         .populate('brandId', 'name isActive')
-        .populate('warehouseId', 'name isActive')
+        .populate('warehouseId', 'name isActive isOnline')
         .sort({ ratings: -1, numReviews: -1, createdAt: -1 })
         .limit(maxResults * 2)
         .lean();
@@ -817,7 +817,7 @@ export const recommendedProducts = async (req, res) => {
         const relaxedDocs = await ProductFlat.find(relaxedFilter)
           .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
           .populate('brandId', 'name isActive')
-          .populate('warehouseId', 'name isActive')
+          .populate('warehouseId', 'name isActive isOnline')
           .sort({ ratings: -1, numReviews: -1 })
           .limit(maxResults * 2)
           .lean();
@@ -1269,7 +1269,17 @@ export const getSearchSuggestions = async (req, res) => {
 export const getProductsByMerchantId = async (req, res) => {
   try {
     const { merchantId } = req.params;
-    const { gender } = req.query;
+    const {
+      gender,
+      page,
+      limit,
+      brandId,
+      brandName,
+      category,
+      priceRange,
+      sortBy,
+    } = req.query;
+    const isPaginated = page !== undefined || limit !== undefined;
     let merchant = null;
     const inTestMode = await isBackendInTestMode();
 
@@ -1291,9 +1301,15 @@ export const getProductsByMerchantId = async (req, res) => {
     if (!merchant) {
       const Warehouse = (await import('../../models/warehouse.model.js')).default;
       if (mongoose.Types.ObjectId.isValid(merchantId)) {
-        warehouse = await Warehouse.findById(merchantId).lean();
+        warehouse = await Warehouse.findOne({ _id: merchantId, ...LIVE_WAREHOUSE_QUERY }).lean();
       }
-      if (warehouse || merchantId === 'ff-warehouse-hub' || merchantId === 'warehouse') {
+      if (warehouse) {
+        isWarehouse = true;
+      } else if (merchantId === 'ff-warehouse-hub' || merchantId === 'warehouse') {
+        const liveWarehouses = await Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean();
+        if (liveWarehouses.length === 0) {
+          return res.status(404).json({ message: 'Warehouse is currently offline' });
+        }
         isWarehouse = true;
       } else {
         return res.status(404).json({ message: 'Non-verified or inactive shop' });
@@ -1306,15 +1322,20 @@ export const getProductsByMerchantId = async (req, res) => {
       isVerified: true,
       stock: { $gt: 0 }
     };
-    const genderVariants = buildGenderVariants(gender);
-    if (genderVariants) {
-      queryFilter.gender = { $in: [...genderVariants, 'ALL', 'All', 'all'] };
+    if (!isPaginated) {
+      const genderVariants = buildGenderVariants(gender);
+      if (genderVariants) {
+        queryFilter.gender = { $in: [...genderVariants, 'ALL', 'All', 'all'] };
+      }
     }
     if (isWarehouse) {
       if (warehouse) {
-        queryFilter.$or = [{ warehouseId: warehouse._id }, { source: 'warehouse' }];
-      } else {
+        queryFilter.warehouseId = warehouse._id;
         queryFilter.source = 'warehouse';
+      } else {
+        const liveWarehouses = await Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean();
+        queryFilter.source = 'warehouse';
+        queryFilter.warehouseId = { $in: liveWarehouses.map(w => w._id) };
       }
     } else {
       queryFilter.merchantId = mongoose.Types.ObjectId.isValid(merchantId) ? new mongoose.Types.ObjectId(merchantId) : merchantId;
@@ -1324,14 +1345,26 @@ export const getProductsByMerchantId = async (req, res) => {
 
     const flatProducts = await ProductFlat.find(queryFilter)
       .populate([
-        { path: 'brandId', select: 'name' },
+        { path: 'brandId', select: 'name logo' },
         { path: 'categoryId', select: 'name' },
         { path: 'subCategoryId', select: 'name logo logos image' },
-        { path: 'merchantId', select: 'shopName isOnline isZoneLive' }
+        { path: 'merchantId', select: 'shopName logo isOnline isZoneLive fulfillmentType warehouseAssignments' },
+        { path: 'warehouseId', select: 'name isActive isOnline' }
       ])
       .lean();
 
     console.log('[DEBUG getProductsByMerchantId] flatProducts matched:', flatProducts.length);
+
+    const merchantInfoById = new Map();
+    for (const p of flatProducts) {
+      const m = p.merchantId;
+      if (m && typeof m === 'object' && m._id) {
+        merchantInfoById.set(m._id.toString(), {
+          shopName: m.shopName,
+          logo: m.logo,
+        });
+      }
+    }
 
     const isWarehouseBrand = merchant?.fulfillmentType === 'warehouse' || isWarehouse;
     const cards = flatToCardData(flatProducts, req).map(card => ({
@@ -1346,6 +1379,21 @@ export const getProductsByMerchantId = async (req, res) => {
         merchant?.isZoneLive
       ) || false),
     }));
+
+    if (isPaginated) {
+      const result = filterAndPaginateMerchantCatalog(cards, {
+        gender,
+        brandId,
+        brandName,
+        category,
+        priceRange,
+        sortBy,
+        page,
+        limit,
+        merchantInfoById,
+      });
+      return res.json(result);
+    }
 
     return res.json({ products: cards });
   } catch (err) {
@@ -1399,7 +1447,7 @@ export const getYouMayLikeProducts = async (req, res) => {
     const flatProducts = await ProductFlat.find(flatFilter)
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
       .populate('brandId', 'name isActive')
-      .populate('warehouseId', 'name isActive')
+      .populate('warehouseId', 'name isActive isOnline')
       .limit(parseInt(limit) * 5)
       .lean();
     let cards = flatToCardData(flatProducts, req);
@@ -1520,46 +1568,24 @@ export const getCourierProducts = async (req, res) => {
       };
     }));
 
-    // ── Include FlashFits Warehouse Hub as a Virtual Store Card ──
+    // ── Include Live FlashFits Warehouse Hubs as Virtual Store Cards ──
     const warehouseStores = [];
+    let liveWarehouseIds = [];
     try {
       const Warehouse = (await import('../../models/warehouse.model.js')).default;
-      const activeWarehouses = await Warehouse.find({ isActive: true }).lean();
-      const uniqueWarehouseProducts = (await ProductFlat.distinct('styleGroupId', {
-        $or: [{ source: 'warehouse' }, { warehouseId: { $exists: true, $ne: null } }],
-        isActive: true,
-        isDeleted: { $ne: true }
-      })).filter(Boolean);
-      const totalWarehouseProducts = uniqueWarehouseProducts.length;
+      const activeWarehouses = await Warehouse.find(LIVE_WAREHOUSE_QUERY).lean();
+      liveWarehouseIds = activeWarehouses.map(w => w._id);
 
-      if (activeWarehouses.length > 0) {
-        for (const wh of activeWarehouses) {
-          const uniqueWh = (await ProductFlat.distinct('styleGroupId', {
-            $or: [{ warehouseId: wh._id }, { source: 'warehouse' }],
-            isActive: true,
-            isDeleted: { $ne: true }
-          })).filter(Boolean);
-          const whCount = uniqueWh.length;
-          warehouseStores.push({
-            _id: wh._id.toString(),
-            shopName: wh.name || 'FlashFits Warehouse Hub',
-            logo: { url: '' },
-            backgroundImage: { url: '' },
-            genderCategory: ['MEN', 'WOMEN', 'KIDS', 'Unisex'],
-            shipsWithinHours: 1,
-            isOnline: true,
-            isZoneLive: true,
-            isNearby: true,
-            isWarehouse: true,
-            rating: 4.9,
-            address: wh.address || { city: 'FlashFits Hub' },
-            stats: { totalProducts: whCount > 0 ? whCount : totalWarehouseProducts }
-          });
-        }
-      } else if (totalWarehouseProducts > 0) {
+      for (const wh of activeWarehouses) {
+        const uniqueWh = (await ProductFlat.distinct('styleGroupId', {
+          warehouseId: wh._id,
+          source: 'warehouse',
+          isActive: true,
+          isDeleted: { $ne: true }
+        })).filter(Boolean);
         warehouseStores.push({
-          _id: 'ff-warehouse-hub',
-          shopName: 'FlashFits Warehouse Hub',
+          _id: wh._id.toString(),
+          shopName: wh.name || 'FlashFits Warehouse Hub',
           logo: { url: '' },
           backgroundImage: { url: '' },
           genderCategory: ['MEN', 'WOMEN', 'KIDS', 'Unisex'],
@@ -1569,8 +1595,8 @@ export const getCourierProducts = async (req, res) => {
           isNearby: true,
           isWarehouse: true,
           rating: 4.9,
-          address: { city: 'FlashFits Hub' },
-          stats: { totalProducts: totalWarehouseProducts }
+          address: wh.address || { city: 'FlashFits Hub' },
+          stats: { totalProducts: uniqueWh.length }
         });
       }
     } catch (whErr) {
@@ -1592,14 +1618,16 @@ export const getCourierProducts = async (req, res) => {
 
     const physicalMerchantIds = resolvedMerchants.map(m => m._id);
 
-    // 2. Build product filter (includes courier physical store products + warehouse products)
+    // 2. Build product filter (includes courier physical store products + live warehouse products)
+    const orFilter = [
+      { merchantId: { $in: physicalMerchantIds }, source: { $ne: 'warehouse' } },
+    ];
+    if (liveWarehouseIds.length > 0) {
+      orFilter.push({ source: 'warehouse', warehouseId: { $in: liveWarehouseIds } });
+    }
     const filter = {
       isActive: true,
-      $or: [
-        { merchantId: { $in: physicalMerchantIds } },
-        { source: 'warehouse' },
-        { warehouseId: { $exists: true, $ne: null } }
-      ]
+      $or: orFilter,
     };
 
     filter.isDeleted = { $ne: true };
@@ -1609,7 +1637,7 @@ export const getCourierProducts = async (req, res) => {
     const flatProducts = await ProductFlat.find(filter)
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
       .populate('brandId', 'name isActive')
-      .populate('warehouseId', 'name isActive')
+      .populate('warehouseId', 'name isActive isOnline')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -1634,7 +1662,7 @@ export const getCourierProducts = async (req, res) => {
         isInstantBuyable,
         isWarehouseListing: isWh,
         source: isWh ? 'warehouse' : (p.source || 'shop'),
-        isOnline: true
+        isOnline: p.isOnline !== false
       };
     });
 
@@ -1691,7 +1719,7 @@ export const getRelatedProducts = async (req, res) => {
     let flatProducts = await ProductFlat.find(flatFilter)
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
       .populate('brandId', 'name isActive')
-      .populate('warehouseId', 'name isActive')
+      .populate('warehouseId', 'name isActive isOnline')
       .limit(maxLimit * 5)
       .lean();
 
@@ -1712,7 +1740,7 @@ export const getRelatedProducts = async (req, res) => {
       const backfill = await ProductFlat.find(backfillFilter)
         .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
         .populate('brandId', 'name isActive')
-        .populate('warehouseId', 'name isActive')
+        .populate('warehouseId', 'name isActive isOnline')
         .limit(maxLimit * 5)
         .lean();
       flatProducts = flatProducts.concat(backfill);

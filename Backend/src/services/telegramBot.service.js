@@ -131,8 +131,8 @@ export function parseTelegramCaption(text) {
 
     // 3. Check Free Size
     if (/\b(FREE\s*SIZE|FREESIZE|FS|FREE)\b/i.test(str)) {
-      if (!found.some(s => s.size === 'FS')) {
-        found.push({ size: 'FS', stock: 1 });
+      if (!found.some(s => s.size === 'FREESIZE')) {
+        found.push({ size: 'FREESIZE', stock: 1 });
       }
     }
 
@@ -299,9 +299,9 @@ export function parseTelegramCaption(text) {
     return null;
   }
 
-  // If no sizes were parsed, default to Free Size (FS)
+  // If no sizes were parsed, default to Free Size (FREESIZE)
   if (sizes.length === 0) {
-    sizes.push({ size: 'FS', stock: 1 });
+    sizes.push({ size: 'FREESIZE', stock: 1 });
   }
 
   // Fallback SKU if still missing

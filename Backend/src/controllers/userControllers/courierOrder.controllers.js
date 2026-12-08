@@ -667,6 +667,10 @@ export const initiateCourierCheckout = async (req, res) => {
         sendOrderAlertToWhatsApp({ orderDoc: order, orderType: 'courier' }).catch((err) =>
           console.error('[WhatsApp Alert] Free courier order error:', err.message)
         );
+
+        import("../../helperFns/invoiceHelper.js")
+          .then(({ sendOrderInvoiceEmail }) => sendOrderInvoiceEmail(order, { orderType: "courier" }))
+          .catch((err) => console.error("[Invoice] Free courier invoice email error:", err.message));
       }
 
 
@@ -827,6 +831,10 @@ export const verifyCourierOrderPayment = async (req, res) => {
       sendOrderAlertToWhatsApp({ orderDoc: order, orderType: 'courier' }).catch((err) =>
         console.error('[WhatsApp Alert] Courier verified order error:', err.message)
       );
+
+      import("../../helperFns/invoiceHelper.js")
+        .then(({ sendOrderInvoiceEmail }) => sendOrderInvoiceEmail(order, { orderType: "courier" }))
+        .catch((err) => console.error("[Invoice] Verified courier invoice email error:", err.message));
     }
 
 
@@ -1466,5 +1474,21 @@ export const updateCourierOrderReturnStatus = async (req, res) => {
     session.endSession();
     console.error("Update courier order return status error:", err);
     return res.status(500).json({ success: false, message: "Server error", error: err.message });
+  }
+};
+
+export const downloadCourierOrderInvoice = async (req, res) => {
+  try {
+    const { handleOrderInvoiceDownload } = await import("../../helperFns/invoiceHelper.js");
+    return await handleOrderInvoiceDownload({
+      Model: CourierOrder,
+      orderId: req.params.orderId,
+      userId: req.user?._id,
+      orderType: "courier",
+      res,
+    });
+  } catch (err) {
+    console.error("Download Courier Order Invoice Error:", err);
+    return res.status(500).json({ success: false, message: "Failed to generate invoice" });
   }
 };

@@ -4,6 +4,7 @@ import {
   buildNearbyMerchantFilter,
   partitionStoreCards,
   resolvePrimaryWarehouseId,
+  LIVE_WAREHOUSE_QUERY,
 } from "../../helperFns/nearbyStoreHelper.js";
 
 export const getNearbyMerchants = async (req, res) => {
@@ -72,71 +73,56 @@ export const getNearbyMerchants = async (req, res) => {
     const nearbySet = new Set(req.nearbyMerchantIds?.map(id => id.toString()) || []);
     const nearbyWhSet = new Set(req.nearbyWarehouseIds?.map(id => id.toString()) || []);
 
-    // In store page ..only show try and buy tag to those shop who are in zone (or fulfilled by a nearby warehouse).
-    const merchantsWithNearby = merchantsWithCount.map(m => ({
-      ...m,
-      isNearby: nearbySet.has(m._id.toString()) && (m.fulfillmentType === 'warehouse' ? true : Boolean(m.isZoneLive)),
-      isWarehouseFulfilled: m.fulfillmentType === 'warehouse',
-      primaryWarehouseId: m.fulfillmentType === 'warehouse'
-        ? resolvePrimaryWarehouseId(m, nearbyWhSet)
-        : null,
-    }));
+    const Warehouse = (await import("../../models/warehouse.model.js")).default;
+    const liveWarehouses = await Warehouse.find(LIVE_WAREHOUSE_QUERY).lean();
+    const liveWhSet = new Set(liveWarehouses.map(w => w._id.toString()));
 
-    // ── Include FlashFits Warehouse as a Virtual Store Card ──
+    // In store page ..only show try and buy tag to those shop who are in zone (or fulfilled by a nearby warehouse).
+    const merchantsWithNearby = merchantsWithCount
+      .map(m => {
+        const isWhFulfilled = m.fulfillmentType === 'warehouse';
+        const primaryWarehouseId = isWhFulfilled
+          ? resolvePrimaryWarehouseId(m, nearbyWhSet, liveWhSet)
+          : null;
+        return {
+          ...m,
+          isNearby: nearbySet.has(m._id.toString()) && (isWhFulfilled ? Boolean(primaryWarehouseId && nearbyWhSet.has(primaryWarehouseId)) : Boolean(m.isZoneLive)),
+          isWarehouseFulfilled: isWhFulfilled,
+          primaryWarehouseId,
+        };
+      })
+      .filter(m => !(m.fulfillmentType === 'warehouse' && !m.primaryWarehouseId));
+
+    // ── Include Live FlashFits Warehouses as Virtual Store Cards ──
     const warehouseStores = [];
     try {
-      const Warehouse = (await import("../../models/warehouse.model.js")).default;
-      const activeWarehouses = await Warehouse.find({ isActive: true }).lean();
-      const uniqueWarehouseProducts = (await ProductFlat.distinct('styleGroupId', {
-        $or: [{ source: 'warehouse' }, { warehouseId: { $exists: true, $ne: null } }],
-        isActive: true,
-        isDeleted: { $ne: true }
-      })).filter(Boolean);
-      const totalWarehouseProducts = uniqueWarehouseProducts.length;
+      const visibleWarehouses = isStrict
+        ? liveWarehouses.filter(wh => nearbyWhSet.has(wh._id.toString()))
+        : liveWarehouses;
 
-      if (activeWarehouses.length > 0) {
-        for (const wh of activeWarehouses) {
-          const uniqueWh = (await ProductFlat.distinct('styleGroupId', {
-            $or: [{ warehouseId: wh._id }, { source: 'warehouse' }],
-            isActive: true,
-            isDeleted: { $ne: true }
-          })).filter(Boolean);
-          const whCount = uniqueWh.length;
-          warehouseStores.push({
-            _id: wh._id.toString(),
-            shopName: wh.name || 'FlashFits Warehouse Hub',
-            logo: { url: '' },
-            backgroundImage: { url: '' },
-            genderCategory: ['MEN', 'WOMEN', 'KIDS', 'Unisex'],
-            shipsWithinHours: 1,
-            isOnline: true,
-            isZoneLive: true,
-            isNearby: true,
-            isWarehouse: true,
-            isMultiBrand: true,
-            storeType: 'warehouse',
-            rating: 4.9,
-            address: wh.address || { city: 'FlashFits Hub' },
-            stats: { totalProducts: whCount > 0 ? whCount : totalWarehouseProducts }
-          });
-        }
-      } else if (totalWarehouseProducts > 0) {
+      for (const wh of visibleWarehouses) {
+        const uniqueWh = (await ProductFlat.distinct('styleGroupId', {
+          warehouseId: wh._id,
+          source: 'warehouse',
+          isActive: true,
+          isDeleted: { $ne: true }
+        })).filter(Boolean);
         warehouseStores.push({
-          _id: 'ff-warehouse-hub',
-          shopName: 'FlashFits Warehouse Hub',
+          _id: wh._id.toString(),
+          shopName: wh.name || 'FlashFits Warehouse Hub',
           logo: { url: '' },
           backgroundImage: { url: '' },
           genderCategory: ['MEN', 'WOMEN', 'KIDS', 'Unisex'],
           shipsWithinHours: 1,
           isOnline: true,
           isZoneLive: true,
-          isNearby: true,
+          isNearby: nearbyWhSet.has(wh._id.toString()),
           isWarehouse: true,
           isMultiBrand: true,
           storeType: 'warehouse',
           rating: 4.9,
-          address: { city: 'FlashFits Hub' },
-          stats: { totalProducts: totalWarehouseProducts }
+          address: wh.address || { city: 'FlashFits Hub' },
+          stats: { totalProducts: uniqueWh.length }
         });
       }
     } catch (whErr) {

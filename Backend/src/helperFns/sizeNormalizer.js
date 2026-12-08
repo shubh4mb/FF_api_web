@@ -16,8 +16,11 @@
  * sites (merchant web, merchant app, bulk CSV, admin, warehouse, Telegram bot)
  * without each one remembering to call it.
  */
-export const normalizeSize = (value) =>
-  typeof value === "string" ? value.replace(/\s+/g, "").toUpperCase() : value;
+export const normalizeSize = (value) => {
+  if (typeof value !== "string") return value;
+  const normalized = value.replace(/\s+/g, "").toUpperCase();
+  return normalized === "FS" ? "FREESIZE" : normalized;
+};
 
 /** Longest real size we expect: "30-23CM", "XXXL", "UK10.5". 20 is generous. */
 export const MAX_SIZE_LENGTH = 20;

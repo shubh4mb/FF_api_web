@@ -7,6 +7,9 @@ import {
   buildNearbyMerchantFilter,
   partitionStoreCards,
   resolvePrimaryWarehouseId,
+  LIVE_WAREHOUSE_QUERY,
+  isWarehouseLive,
+  buildWarehouseExclusionConditions,
 } from './nearbyStoreHelper.js';
 
 test('isConsignmentMerchantNearby matches active assigned warehouses in range', () => {
@@ -162,4 +165,57 @@ test('buildGenderVariants expands gender strings with Unisex and Kids sub-gender
   assert.ok(kids.includes('Boys'));
   assert.ok(kids.includes('GIRLS'));
   assert.ok(kids.includes('UNISEX'));
+});
+
+test('isWarehouseLive requires both isActive !== false and isOnline !== false', () => {
+  assert.equal(isWarehouseLive(null), false);
+  assert.equal(isWarehouseLive(undefined), false);
+  assert.equal(isWarehouseLive({ isActive: true, isOnline: true }), true);
+  assert.equal(isWarehouseLive({ isActive: true }), true); // legacy docs without isOnline
+  assert.equal(isWarehouseLive({ isActive: false, isOnline: true }), false);
+  assert.equal(isWarehouseLive({ isActive: true, isOnline: false }), false);
+  assert.equal(isWarehouseLive({ isActive: false, isOnline: false }), false);
+  assert.deepEqual(LIVE_WAREHOUSE_QUERY, { isActive: true, isOnline: { $ne: false } });
+});
+
+test('buildWarehouseExclusionConditions excludes all warehouse products when no warehouses are live', () => {
+  const noLiveExclusions = buildWarehouseExclusionConditions([], []);
+  assert.deepEqual(noLiveExclusions, [
+    { warehouseId: { $exists: true, $ne: null } },
+    { source: 'warehouse' },
+  ]);
+
+  const someLiveExclusions = buildWarehouseExclusionConditions(
+    ['wh1'],
+    [{ merchantId: 'm1', warehouseId: 'wh1' }]
+  );
+  assert.deepEqual(someLiveExclusions, [
+    { warehouseId: { $exists: true, $ne: null, $nin: ['wh1'] } },
+    { merchantId: 'm1', warehouseId: 'wh1' },
+  ]);
+});
+
+test('resolvePrimaryWarehouseId excludes offline warehouses when liveWarehouseIdSet is provided', () => {
+  const wh1 = '65a000000000000000000001';
+  const wh2 = '65a000000000000000000002';
+
+  // wh1 is nearby but offline; wh2 is live
+  assert.equal(
+    resolvePrimaryWarehouseId(
+      { assignedWarehouseIds: [wh1, wh2] },
+      new Set([wh1]),
+      new Set([wh2])
+    ),
+    wh2
+  );
+
+  // All assigned warehouses are offline -> null
+  assert.equal(
+    resolvePrimaryWarehouseId(
+      { assignedWarehouseIds: [wh1] },
+      new Set([wh1]),
+      new Set()
+    ),
+    null
+  );
 });

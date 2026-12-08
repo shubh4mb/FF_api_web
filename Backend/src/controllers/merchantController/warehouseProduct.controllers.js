@@ -309,8 +309,21 @@ export const updateMyWarehouseProduct = asyncHandler(async (req, res) => {
     updates.additionalCategoryIds = await resolveCategoryHierarchy(Array.isArray(raw) ? raw : (raw ? [raw] : []));
   }
 
+  let targetStyleGroupId = warehouseProductId;
+  if (mongoose.Types.ObjectId.isValid(warehouseProductId)) {
+    const byId = await ProductFlat.findOne({
+      _id: warehouseProductId,
+      warehouseId: merchant.warehouseId,
+      source: 'warehouse',
+      isDeleted: { $ne: true },
+    }).select('styleGroupId');
+    if (byId?.styleGroupId) {
+      targetStyleGroupId = byId.styleGroupId;
+    }
+  }
+
   const result = await ProductFlat.updateMany(
-    { styleGroupId: warehouseProductId, warehouseId: merchant.warehouseId, source: 'warehouse' },
+    { styleGroupId: targetStyleGroupId, warehouseId: merchant.warehouseId, source: 'warehouse' },
     { $set: updates },
     { runValidators: true }
   );

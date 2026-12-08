@@ -19,6 +19,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
@@ -31,9 +32,37 @@ import CourierOrder from '../models/courierOrder.model.js';
 let waSocket = null;
 
 let isConnected = false;
+let isInitializing = false;
 let currentQR = null;
 let reconnectAttempts = 0;
+let reconnectTimer = null;
 const MAX_RECONNECT_DELAY = 30000;
+
+const waLogger = pino({ level: 'error' });
+
+// Serialize Baileys sendMessage calls so concurrent orders do not overlap
+// inside Baileys' non-mutexed addTransactionCapability Signal key transactions.
+let sendQueue = Promise.resolve();
+function enqueueSend(fn) {
+  const run = sendQueue.then(fn, fn);
+  sendQueue = run.catch(() => {});
+  return run;
+}
+
+// Store recently sent messages so Baileys can fulfill retry receipts
+// (prevents "Waiting for this message. This may take a while." on recipient devices)
+const sentMessageStore = new Map();
+const MAX_STORED_MESSAGES = 500;
+
+function rememberSentMessage(sentMsg) {
+  const msgId = sentMsg?.key?.id;
+  if (!msgId || !sentMsg?.message) return;
+  if (sentMessageStore.size >= MAX_STORED_MESSAGES) {
+    const oldestKey = sentMessageStore.keys().next().value;
+    if (oldestKey) sentMessageStore.delete(oldestKey);
+  }
+  sentMessageStore.set(msgId, sentMsg.message);
+}
 
 const AUTH_FOLDER = path.join(process.cwd(), 'whatsapp-auth');
 export const QR_IMAGE_PATH = path.join(process.cwd(), 'whatsapp_qr.png');
@@ -69,9 +98,18 @@ export function getAdminRecipients() {
  */
 export async function initWhatsAppClient(options = {}) {
   if (process.env.ENABLE_WHATSAPP_ALERTS === 'false') {
-
     console.log('ℹ️ WhatsApp order alerts are disabled via ENABLE_WHATSAPP_ALERTS=false');
     return;
+  }
+
+  if (isInitializing) {
+    return waSocket;
+  }
+
+  isInitializing = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
   }
 
   try {
@@ -79,25 +117,51 @@ export async function initWhatsAppClient(options = {}) {
       fs.mkdirSync(AUTH_FOLDER, { recursive: true });
     }
 
+    if (waSocket) {
+      try {
+        waSocket.ev.removeAllListeners('creds.update');
+        waSocket.ev.removeAllListeners('connection.update');
+        waSocket.end(undefined);
+      } catch (e) {}
+      waSocket = null;
+      isConnected = false;
+    }
+
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER);
     const { version, isLatest } = await fetchLatestBaileysVersion();
 
     console.log(`📱 Initializing WhatsApp Client (Baileys v${version.join('.')}, latest: ${isLatest})...`);
 
-    waSocket = makeWASocket({
+    const sock = makeWASocket({
       version,
-      logger: pino({ level: 'silent' }),
+      logger: waLogger,
       printQRInTerminal: false,
-      auth: state,
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, waLogger),
+      },
       browser: ['FlashFits Server', 'Chrome', '1.0.0'],
       syncFullHistory: false,
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
+      getMessage: async (key) => {
+        if (!key?.id) return undefined;
+        return sentMessageStore.get(key.id);
+      },
+    });
+    waSocket = sock;
+
+    sock.ev.on('creds.update', async () => {
+      if (sock !== waSocket) return;
+      try {
+        await saveCreds();
+      } catch (err) {
+        console.error('❌ Failed to save WhatsApp creds:', err.message);
+      }
     });
 
-    waSocket.ev.on('creds.update', saveCreds);
-
-    waSocket.ev.on('connection.update', async (update) => {
+    sock.ev.on('connection.update', async (update) => {
+      if (sock !== waSocket) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -136,17 +200,16 @@ export async function initWhatsAppClient(options = {}) {
           }
           currentQR = null;
           // Re-init for fresh QR
-          setTimeout(() => initWhatsAppClient(), 3000);
+          reconnectTimer = setTimeout(() => initWhatsAppClient(), 3000);
         } else if (isReplaced) {
           console.warn('ℹ️ WhatsApp connection replaced by another active instance (e.g. your main server is running). Session is intact.');
         } else if (shouldReconnect) {
           reconnectAttempts++;
           const delay = Math.min(5000 * reconnectAttempts, MAX_RECONNECT_DELAY);
           console.log(`🔄 Reconnecting WhatsApp in ${delay / 1000}s (attempt ${reconnectAttempts})...`);
-          setTimeout(() => initWhatsAppClient(), delay);
+          reconnectTimer = setTimeout(() => initWhatsAppClient(), delay);
         }
-      }
- else if (connection === 'open') {
+      } else if (connection === 'open') {
         isConnected = true;
         currentQR = null;
         reconnectAttempts = 0;
@@ -162,10 +225,11 @@ export async function initWhatsAppClient(options = {}) {
     // Support Pairing Code (Link with phone number instead) if requested
     if (options.pairingPhone && !state.creds.registered) {
       setTimeout(async () => {
+        if (sock !== waSocket) return;
         try {
           let cleanPhone = String(options.pairingPhone).replace(/\D/g, '');
           if (cleanPhone.length === 10) cleanPhone = '91' + cleanPhone;
-          const code = await waSocket.requestPairingCode(cleanPhone);
+          const code = await sock.requestPairingCode(cleanPhone);
           console.log('\n===============================================================');
           console.log(`🔑 YOUR WHATSAPP PAIRING CODE: ${code}`);
           console.log('===============================================================');
@@ -179,10 +243,11 @@ export async function initWhatsAppClient(options = {}) {
       }, 4000);
     }
 
-
-    return waSocket;
+    return sock;
   } catch (error) {
     console.error('❌ Failed to initialize WhatsApp client:', error.message);
+  } finally {
+    isInitializing = false;
   }
 }
 
@@ -228,25 +293,33 @@ export async function sendWhatsAppMessage(toJid, text) {
         }),
       });
       const data = await resp.json();
+      if (!resp.ok) {
+        console.error('[Evolution API] Send failed:', resp.status, data);
+        return { success: false, via: 'evolution_api', status: resp.status, data };
+      }
       return { success: true, via: 'evolution_api', data };
     } catch (err) {
       console.error('[Evolution API] Send error:', err.message);
+      return { success: false, via: 'evolution_api', error: err.message };
     }
   }
 
-  // Direct Baileys connection
-  if (!waSocket || !isConnected) {
-    console.warn(`[WhatsApp] Alert skipped for ${jid} - WhatsApp client is not connected.`);
-    return { success: false, reason: 'not_connected' };
-  }
+  // Direct Baileys connection (serialized via sendQueue to avoid concurrent Signal key transaction races)
+  return enqueueSend(async () => {
+    if (!waSocket || !isConnected) {
+      console.warn(`[WhatsApp] Alert skipped for ${jid} - WhatsApp client is not connected.`);
+      return { success: false, reason: 'not_connected' };
+    }
 
-  try {
-    await waSocket.sendMessage(jid, { text });
-    return { success: true };
-  } catch (error) {
-    console.error(`[WhatsApp] Failed to send message to ${jid}:`, error.message);
-    return { success: false, error: error.message };
-  }
+    try {
+      const sentMsg = await waSocket.sendMessage(jid, { text });
+      rememberSentMessage(sentMsg);
+      return { success: true };
+    } catch (error) {
+      console.error(`[WhatsApp] Failed to send message to ${jid}:`, error.message);
+      return { success: false, error: error.message };
+    }
+  });
 }
 
 /**
@@ -305,7 +378,7 @@ export function formatOrderAlertMessage({ order, type }) {
 ━━━━━━━━━━━━━━━━━━━━
 📦 *Fulfillment:* ${typeLabel}
 🏪 *Store/Warehouse:* ${merchantName}
-👤 *Customer:* ${customerName} (+91 ${customerPhone.replace(/^\+?91/, '')})
+👤 *Customer:* ${customerName} (+91 ${String(customerPhone).replace(/^\+?91/, '')})
 📍 *Delivery Address:* ${addressStr}
 
 🛒 *Items Ordered (${order.items?.length || 0}):*
@@ -345,11 +418,11 @@ export async function sendOrderAlertToWhatsApp({ orderDoc, orderId, orderType = 
 
     console.log(`📢 Dispatching WhatsApp order alert for #${order._id?.toString().slice(-5).toUpperCase()} to ${recipients.length} numbers...`);
 
-    const results = await Promise.allSettled(
-      recipients.map((jid) => sendWhatsAppMessage(jid, messageText))
-    );
-
-    const sentCount = results.filter((r) => r.status === 'fulfilled' && r.value?.success).length;
+    let sentCount = 0;
+    for (const jid of recipients) {
+      const res = await sendWhatsAppMessage(jid, messageText);
+      if (res?.success) sentCount++;
+    }
     console.log(`✅ WhatsApp alert sent to ${sentCount}/${recipients.length} recipients.`);
   } catch (err) {
     console.error('❌ Error sending WhatsApp order alert (non-blocking):', err.message);

@@ -17,6 +17,7 @@ import { ApiError } from '../../utils/ApiError.js';
 import { getIO } from '../../config/socket.js';
 import { notifyWarehouse } from '../../sockets/warehouseOrder.socket.js';
 import { isBackendInTestMode } from '../../helperFns/testModeHelper.js';
+import { LIVE_WAREHOUSE_QUERY } from '../../helperFns/nearbyStoreHelper.js';
 import { sendOrderAlertToWhatsApp } from '../../services/whatsapp.service.js';
 import { findBestOffers, recordOfferUsage } from '../../services/offerEngine.js';
 
@@ -81,8 +82,8 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
   }
 
   // ── 2. Validate warehouse ──
-  const warehouse = await Warehouse.findOne({ _id: warehouseId, isActive: true });
-  if (!warehouse) throw new ApiError(404, 'Warehouse not found or inactive');
+  const warehouse = await Warehouse.findOne({ _id: warehouseId, ...LIVE_WAREHOUSE_QUERY });
+  if (!warehouse) throw new ApiError(404, 'Warehouse not found or currently offline');
   if (!warehouse.supportsTryAndBuy) {
     throw new ApiError(400, 'This warehouse does not support Try & Buy');
   }
@@ -446,8 +447,8 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'No warehouse items in your courier cart for this warehouse');
   }
 
-  const warehouse = await Warehouse.findOne({ _id: warehouseId, isActive: true });
-  if (!warehouse) throw new ApiError(404, 'Warehouse not found');
+  const warehouse = await Warehouse.findOne({ _id: warehouseId, ...LIVE_WAREHOUSE_QUERY });
+  if (!warehouse) throw new ApiError(404, 'Warehouse not found or currently offline');
   if (!warehouse.supportsCourier) throw new ApiError(400, 'This warehouse does not support courier delivery');
 
   const deliveryAddress = await Address.findOne({ _id: addressId, user: userId });

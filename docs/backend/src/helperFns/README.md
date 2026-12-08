@@ -26,12 +26,14 @@ things in the codebase to test. See [../../../ecosystem/TESTING.md](../../../eco
 | `riderTimeoutHelper.js` | the rider acceptance window |
 | `deliveryRiderFns.js` | rider state, availability |
 | `onlineSessionHelper.js` | rider online sessions, login hours (08:00–23:00 IST window) |
-| `merchantFns.js` | merchant metadata in Redis, online state |
+| `merchantFns.js` | merchant metadata in Redis, online state, `syncWarehouseOnlineState` & `invalidateNearbyWarehouseCache` |
 | `walletHelper.js`, `transactionHelper.js` | wallet balances and the ledger |
 | `notificationHelper.js` | in-app notification + Expo push, with dead-token pruning |
 | `geoHelpers.js`, `orsHelper.js` | distances, routing |
 | `categoryHelper.js`, `searchHelper.js` | catalogue lookups and search |
-| `nearbyStoreHelper.js` | nearby/warehouse merchant filtering, store-card partitioning, and `buildGenderVariants` |
+| `nearbyStoreHelper.js` | nearby/warehouse merchant filtering, `isWarehouseLive`, `buildWarehouseExclusionConditions`, store-card partitioning, and `buildGenderVariants` |
+| `merchantCatalogHelper.js` | storefront filtering, faceting, shelf grouping, and pagination for `getProductsByMerchantId` |
+| `emailOtpHelper.js` | email OTP purpose allow-list and `resendEmailOtp` session/anti-enumeration state validation |
 | `referralHelper.js` | referral rewards |
 | `testModeHelper.js` | the `appConfig.isTestingMode` single-merchant restriction |
 

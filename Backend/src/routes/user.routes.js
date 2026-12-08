@@ -5,7 +5,7 @@ import { phoneLogin, addPushToken } from '../controllers/userControllers/authCon
 import { addToCart, getCart, clearCart, updateCartQuantity, deleteCartItem, getCartCount, moveToCourier, selectOffer, deselectOffer } from '../controllers/userControllers/cart.controllers.js';
 import { addToCourierCart, getCourierCart, clearCourierCart, updateCourierCartQuantity, deleteCourierCartItem, getCourierCartCount, selectOfferCourier, deselectOfferCourier } from '../controllers/userControllers/courierCart.controllers.js';
 import { authMiddleware, authMiddlewareOptional } from '../middleware/jwtAuth.js';
-import { getAllOrders, initiateReturn, getOrderById, createRazorpayOrder, verifyPayment, createFinalPaymentRazorpayOrder, verifyFinalPayment, verifyFinalPaymentCod, cancelOrder, reportUnresponsiveRider } from '../controllers/userControllers/order.controllers.js';
+import { getAllOrders, initiateReturn, updateOrderCoupon, getOrderById, createRazorpayOrder, verifyPayment, createFinalPaymentRazorpayOrder, verifyFinalPayment, verifyFinalPaymentCod, cancelOrder, reportUnresponsiveRider, downloadOrderInvoice } from '../controllers/userControllers/order.controllers.js';
 import { body } from 'express-validator'
 import { createAddress, getAllAddresses, getSingleAddress, updateAddress, deleteAddress } from '../controllers/userControllers/address.controllers.js';
 import {
@@ -541,8 +541,10 @@ router.post('/order/verifyPayment', authMiddleware, verifyPayment);
  *         description: List of orders
  */
 router.get('/order/getAllOrders', authMiddleware, getAllOrders)
+router.get('/order/:orderId/invoice', authMiddleware, downloadOrderInvoice);
 router.get('/order/:orderId', authMiddleware, getOrderById);
 router.post('/order/initiateReturn/:orderId', authMiddleware, initiateReturn);
+router.post('/order/:orderId/apply-coupon', authMiddleware, updateOrderCoupon);
 
 router.post('/order/createFinalPaymentOrder/:orderId', authMiddleware, createFinalPaymentRazorpayOrder);
 router.post('/order/verifyFinalPayment', authMiddleware, verifyFinalPayment);

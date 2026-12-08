@@ -56,6 +56,7 @@ const warehouseSchema = new mongoose.Schema(
     supportsCourier: { type: Boolean, default: true },
 
     isActive: { type: Boolean, default: true },
+    isOnline: { type: Boolean, default: true },
   },
   { timestamps: true }
 );

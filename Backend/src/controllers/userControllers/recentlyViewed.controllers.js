@@ -8,6 +8,7 @@ import Brand from '../../models/brand.model.js';
 import Merchant from '../../models/merchant.model.js';
 import Warehouse from '../../models/warehouse.model.js';
 import { generateColorVariantId } from '../../utils/variantAdapter.js';
+import { isWarehouseLive } from '../../helperFns/nearbyStoreHelper.js';
 
 // @desc    Add product to recently viewed
 // @route   POST /api/user/recently-viewed/add
@@ -83,6 +84,7 @@ export const getMyRecentlyViewed = asyncHandler(async (req, res) => {
     const siblings = await ProductFlat.find({ styleGroupId, isDeleted: { $ne: true } })
       .populate('brandId', 'name')
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive status isVerified')
+      .populate('warehouseId', 'name isActive isOnline')
       .lean();
 
     if (siblings.length > 0) {
@@ -95,12 +97,15 @@ export const getMyRecentlyViewed = asyncHandler(async (req, res) => {
       const merchantIdVal = merchantObj?._id || matched.merchantId;
 
       const isWh = matched.source === 'warehouse' || !!matched.warehouseId || merchantObj?.fulfillmentType === 'warehouse';
+      const isWarehouseActive = matched.warehouseId ? isWarehouseLive(matched.warehouseId) : true;
 
-      // Check active state for both merchant and product
-      const isMerchantActive = isWh ? true : (merchantObj ? (merchantObj.isActive !== false && merchantObj.status !== 'suspended' && merchantObj.status !== 'rejected') : true);
+      // Check active state for both merchant/warehouse and product
+      const isMerchantActive = isWh
+        ? isWarehouseActive
+        : (merchantObj ? (merchantObj.isActive !== false && merchantObj.status !== 'suspended' && merchantObj.status !== 'rejected') : true);
       const isProductActive = matched.isActive !== false && matched.isVerified !== false;
 
-      // In Recently Viewed, omit items if merchant or product is inactive/suspended
+      // In Recently Viewed, omit items if merchant/warehouse or product is inactive/offline
       if (!isMerchantActive || !isProductActive) {
         continue;
       }
@@ -110,8 +115,8 @@ export const getMyRecentlyViewed = asyncHandler(async (req, res) => {
 
       const isMerchantNearby = merchantIdVal ? nearbySet.has(merchantIdVal.toString()) : false;
       const isNearby = isWh ? isWhNearby : isMerchantNearby;
-      const isOnline = isWh ? true : (merchantObj?.isOnline !== undefined ? merchantObj.isOnline : true);
-      const isZoneLive = isWh ? true : (merchantObj?.isZoneLive !== undefined ? merchantObj.isZoneLive : true);
+      const isOnline = isWh ? isWarehouseActive : (merchantObj?.isOnline !== undefined ? merchantObj.isOnline : true);
+      const isZoneLive = isWh ? isWarehouseActive : (merchantObj?.isZoneLive !== undefined ? merchantObj.isZoneLive : true);
       const isInstantBuyable = isWh ? isWhNearby : (isNearby && isOnline && isZoneLive);
 
       const totalStock = siblings.reduce((sum, s) => sum + Math.max(0, (s.stock || 0) - (s.reservedStock || 0)), 0);

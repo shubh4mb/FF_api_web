@@ -403,6 +403,13 @@ export const settleOrder = async (order, providedSession = null) => {
             session.endSession();
         }
 
+        // ── Customer Invoice Email (non-blocking) ──
+        if (order.paymentStatus === "paid") {
+            import("./invoiceHelper.js")
+                .then(({ sendOrderInvoiceEmail }) => sendOrderInvoiceEmail(order, { orderType: "try_and_buy" }))
+                .catch((err) => console.error("Invoice Email Trigger Error:", err));
+        }
+
         // ── Referral System: Trigger reward if this is the user's first completed order ──
         if (order.userId) {
             try {

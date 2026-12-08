@@ -4,7 +4,12 @@ import ProductFlat from '../../models/productFlat.model.js';
 import Merchant from '../../models/merchant.model.js';
 import Offer from '../../models/offer.model.js';
 import Category from '../../models/category.model.js';
-import { buildGenderVariants } from '../../helperFns/nearbyStoreHelper.js';
+import Warehouse from '../../models/warehouse.model.js';
+import {
+  buildGenderVariants,
+  LIVE_WAREHOUSE_QUERY,
+  buildWarehouseExclusionConditions,
+} from '../../helperFns/nearbyStoreHelper.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -12,7 +17,7 @@ import { ApiError } from '../../utils/ApiError.js';
 /**
  * Helper to build the MongoDB product query matching a collection's criteria
  */
-const buildCollectionProductQuery = (coll, onlineNearbyIds, { gender, subCurationId, search, priceMin, priceMax } = {}) => {
+const buildCollectionProductQuery = (coll, onlineNearbyIds, { gender, subCurationId, search, priceMin, priceMax, activeWarehouseIds } = {}) => {
   const orClauses = [
     { collectionIds: coll._id }
   ];
@@ -103,6 +108,13 @@ const buildCollectionProductQuery = (coll, onlineNearbyIds, { gender, subCuratio
     if (priceMax) query.price.$lte = Number(priceMax);
   }
 
+  if (Array.isArray(activeWarehouseIds)) {
+    const whNor = buildWarehouseExclusionConditions(activeWarehouseIds);
+    if (whNor.length > 0) {
+      query.$nor = whNor;
+    }
+  }
+
   return query;
 };
 
@@ -164,9 +176,11 @@ export const getCollectionsForHome = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, [], "No available merchants"));
   }
 
+  const activeWarehouseIds = (await Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean()).map(w => w._id);
+
   // 3. For each collection, find eligible products
   const result = await Promise.all(collections.map(async (coll) => {
-    const flatFilter = buildCollectionProductQuery(coll, eligibleMerchantIds, { gender });
+    const flatFilter = buildCollectionProductQuery(coll, eligibleMerchantIds, { gender, activeWarehouseIds });
 
     const flatProducts = await ProductFlat.find(flatFilter)
       .populate('merchantId', 'isOnline isZoneLive storeName')
@@ -329,13 +343,16 @@ export const getCollectionDetails = asyncHandler(async (req, res) => {
     }, "No online merchants nearby"));
   }
 
+  const activeWarehouseIds = (await Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean()).map(w => w._id);
+
   // 3. Build product query
   const query = buildCollectionProductQuery(collection, eligibleMerchantIds, {
     gender,
     subCurationId,
     search,
     priceMin,
-    priceMax
+    priceMax,
+    activeWarehouseIds,
   });
 
   // Sort strategy

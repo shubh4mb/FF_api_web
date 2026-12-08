@@ -9,6 +9,7 @@ import Merchant from '../../models/merchant.model.js';
 import Category from '../../models/category.model.js';
 import Warehouse from '../../models/warehouse.model.js';
 import { generateColorVariantId } from "../../utils/variantAdapter.js";
+import { isWarehouseLive } from '../../helperFns/nearbyStoreHelper.js';
 import mongoose from 'mongoose';
 
 // @desc    Add product to wishlist
@@ -145,6 +146,7 @@ export const getMyWishlist = asyncHandler(async (req, res) => {
       .populate('brandId', 'name logo')
       .populate('categoryId', 'name')
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive status isVerified')
+      .populate('warehouseId', 'name isActive isOnline')
       .lean();
 
     if (siblings.length > 0) {
@@ -157,9 +159,12 @@ export const getMyWishlist = asyncHandler(async (req, res) => {
       const merchantIdVal = merchantObj?._id || matched.merchantId;
 
       const isWh = matched.source === 'warehouse' || !!matched.warehouseId || merchantObj?.fulfillmentType === 'warehouse';
+      const isWarehouseActive = matched.warehouseId ? isWarehouseLive(matched.warehouseId) : true;
 
-      // Check active state for both merchant and product
-      const isMerchantActive = isWh ? true : (merchantObj ? (merchantObj.isActive !== false && merchantObj.status !== 'suspended' && merchantObj.status !== 'rejected') : true);
+      // Check active state for both merchant/warehouse and product
+      const isMerchantActive = isWh
+        ? isWarehouseActive
+        : (merchantObj ? (merchantObj.isActive !== false && merchantObj.status !== 'suspended' && merchantObj.status !== 'rejected') : true);
       const isProductActive = matched.isActive !== false && matched.isVerified !== false;
       const isStoreInactive = !isMerchantActive;
       const isAvailable = isMerchantActive && isProductActive;
@@ -169,8 +174,8 @@ export const getMyWishlist = asyncHandler(async (req, res) => {
 
       const isMerchantNearby = merchantIdVal ? nearbySet.has(merchantIdVal.toString()) : false;
       const isNearby = isWh ? isWhNearby : isMerchantNearby;
-      const isOnline = isWh ? true : (merchantObj?.isOnline !== undefined ? merchantObj.isOnline : true);
-      const isZoneLive = isWh ? true : (merchantObj?.isZoneLive !== undefined ? merchantObj.isZoneLive : true);
+      const isOnline = isWh ? isWarehouseActive : (merchantObj?.isOnline !== undefined ? merchantObj.isOnline : true);
+      const isZoneLive = isWh ? isWarehouseActive : (merchantObj?.isZoneLive !== undefined ? merchantObj.isZoneLive : true);
       const isInstantBuyable = isAvailable && (isWh ? isWhNearby : (isNearby && isOnline && isZoneLive));
 
       const totalStock = isAvailable

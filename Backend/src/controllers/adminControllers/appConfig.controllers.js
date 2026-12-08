@@ -1,3 +1,5 @@
+
+
 import AppConfig from "../../models/appConfig.model.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { generateReceiptPDF } from "../../utils/pdfGenerator.js";
@@ -117,8 +119,8 @@ export const getAppVersionPolicy = async (req, res) => {
                 : "https://apps.apple.com/app/com.flashfits.app");
 
         // Resolve platform-specific versions with backwards-compatible defaults
-        const defaultAndroidMinVersion = app === "customer" ? "1.1.3" : "1.0.0";
-        const defaultAndroidLatestVersion = app === "customer" ? "1.1.3" : "1.0.0";
+        const defaultAndroidMinVersion = app === "customer" ? "1.1.4" : "1.0.0";
+        const defaultAndroidLatestVersion = app === "customer" ? "1.1.4" : "1.0.0";
 
         const minVersion = isIos
             ? (versionPolicy.minVersionIos || versionPolicy.minVersion || "1.0.0")

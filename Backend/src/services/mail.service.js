@@ -200,3 +200,34 @@ export const sendMerchantPaymentReceiptEmail = async (merchantEmail, shopName, p
 
   return sendMail(merchantEmail, subject, text, html, attachments);
 };
+
+export const sendCustomerInvoiceEmail = async (customerEmail, customerName, invoiceData, pdfBuffer) => {
+  const safeName = customerName || "Customer";
+  const shortId = invoiceData.shortOrderId || "";
+  const totalPayable = invoiceData.summary?.totalPayable ?? 0;
+  const subject = `Your FlashFits Invoice #${invoiceData.invoiceNumber} (Order #${shortId})`;
+  const text = `Hi ${safeName},\n\nThank you for your order with FlashFits! Your payment of Rs. ${totalPayable} has been received.\n\nPlease find your invoice (${invoiceData.invoiceNumber}) attached as a PDF.\n\nBest regards,\nThe FlashFits Team`;
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 24px; color: #222; line-height: 1.6; max-width: 600px; margin: 0 auto;">
+      <h2 style="color: #111; margin-bottom: 8px;">Thank you for your order, ${safeName}!</h2>
+      <p style="color: #555; margin-top: 0;">Your payment for order <strong>#${shortId}</strong> (${invoiceData.orderType}) is complete.</p>
+      <div style="margin: 20px 0; padding: 16px; background: #f8f9fa; border-radius: 8px; border: 1px solid #e9ecef;">
+        <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Invoice Number:</strong> ${invoiceData.invoiceNumber}</p>
+        <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Date:</strong> ${invoiceData.invoiceDate}</p>
+        <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Payment Method:</strong> ${invoiceData.paymentMethod}</p>
+        <p style="margin: 0; font-size: 15px;"><strong>Total Paid:</strong> Rs. ${totalPayable}</p>
+      </div>
+      <p style="font-size: 14px; color: #444;">Your detailed invoice is attached to this email as a PDF. You can also download it anytime from the FlashFits app.</p>
+      <p style="margin-top: 28px; font-size: 14px;">Best regards,<br/><strong>The FlashFits Team</strong></p>
+    </div>
+  `;
+
+  const attachments = [
+    {
+      filename: `FlashFits_Invoice_${invoiceData.invoiceNumber}.pdf`,
+      content: pdfBuffer,
+    }
+  ];
+
+  return sendMail(customerEmail, subject, text, html, attachments);
+};

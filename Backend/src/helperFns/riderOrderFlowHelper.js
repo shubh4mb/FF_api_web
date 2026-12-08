@@ -62,6 +62,26 @@ export function hasTrialEnded(order) {
 }
 
 /**
+ * Determine whether the customer has finalized keep/return item selection.
+ * Requires orderStatus to have advanced past try_phase OR all available items to have non-pending tryStatus.
+ * @param {object} order
+ * @returns {boolean}
+ */
+export function hasCustomerMadeSelection(order) {
+  if (!order) return false;
+  if (["selection_made", "return_in_progress", "completed"].includes(order.orderStatus)) {
+    return true;
+  }
+  const availableItems = (order.items || []).filter((i) => i.status !== "out_of_stock");
+  if (availableItems.length === 0) return false;
+  const hasPending = availableItems.some((i) => !i.tryStatus || i.tryStatus === "pending");
+  if (hasPending) return false;
+  return availableItems.some((i) =>
+    ["accepted", "keep", "returned", "return", "not-triable"].includes(i.tryStatus)
+  );
+}
+
+/**
  * Strip sensitive OTP before sending order documents back to rider clients.
  * @param {object} order
  * @returns {object | null}

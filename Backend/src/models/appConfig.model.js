@@ -143,11 +143,11 @@ const appConfigSchema = new mongoose.Schema(
             },
             minVersionAndroid: {
                 type: String,
-                default: "1.1.3",
+                default: "1.1.4",
             },
             latestVersionAndroid: {
                 type: String,
-                default: "1.1.3",
+                default: "1.1.4",
             },
             storeUrl: {
                 type: String,
@@ -159,11 +159,11 @@ const appConfigSchema = new mongoose.Schema(
             },
             minVersionIos: {
                 type: String,
-                default: "1.1.3",
+                default: "1.1.4",
             },
             latestVersionIos: {
                 type: String,
-                default: "1.1.3",
+                default: "1.1.4",
             },
             storeUrlIos: {
                 type: String,
@@ -175,11 +175,11 @@ const appConfigSchema = new mongoose.Schema(
             },
             mandatoryTitle: {
                 type: String,
-                default: "App Update Required",
+                default: "Time for a Quick Update!",
             },
             mandatoryMessage: {
                 type: String,
-                default: "Please update FlashFits to the latest version to continue enjoying a seamless shopping and delivery experience.",
+                default: "We've made FlashFits faster, smoother, and even better for your shopping. Grab the latest update to jump right back in!",
             },
             optionalTitle: {
                 type: String,

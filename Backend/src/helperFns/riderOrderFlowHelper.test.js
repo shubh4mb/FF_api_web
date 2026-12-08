@@ -6,6 +6,7 @@ import {
   isRiderAssignedToOrder,
   getOrderTerminalGuardMessage,
   hasTrialEnded,
+  hasCustomerMadeSelection,
   sanitizeOrderForRider,
   normalizeReturnPhotoMeta,
 } from "./riderOrderFlowHelper.js";
@@ -48,6 +49,37 @@ describe("riderOrderFlowHelper", () => {
     assert.equal(hasTrialEnded({ deliveryRiderStatus: "returning", trialPhaseEnd: null }), true);
     assert.equal(hasTrialEnded({ orderStatus: "return_in_progress", trialPhaseEnd: null }), true);
     assert.equal(hasTrialEnded({ orderStatus: "try_phase", deliveryRiderStatus: "try_phase", paymentStatus: "pending" }), false);
+  });
+
+  it("detects whether customer has finalized keep/return selection", () => {
+    assert.equal(
+      hasCustomerMadeSelection({
+        orderStatus: "try_phase",
+        items: [{ tryStatus: "pending" }, { tryStatus: "not-triable" }],
+      }),
+      false
+    );
+    assert.equal(
+      hasCustomerMadeSelection({
+        orderStatus: "try_phase",
+        items: [{ tryStatus: "accepted" }, { tryStatus: "pending" }],
+      }),
+      false
+    );
+    assert.equal(
+      hasCustomerMadeSelection({
+        orderStatus: "selection_made",
+        items: [{ tryStatus: "accepted" }, { tryStatus: "returned" }],
+      }),
+      true
+    );
+    assert.equal(
+      hasCustomerMadeSelection({
+        orderStatus: "try_phase",
+        items: [{ tryStatus: "accepted" }, { tryStatus: "out_of_stock", status: "out_of_stock" }],
+      }),
+      true
+    );
   });
 
   it("strips otp without mutating the original order object", () => {

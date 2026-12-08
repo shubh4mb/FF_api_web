@@ -3,7 +3,11 @@ import { findBestOffers } from '../../services/offerEngine.js';
 import Offer from "../../models/offer.model.js";
 import ProductFlat from "../../models/productFlat.model.js";
 import { generateColorVariantId } from "../../utils/variantAdapter.js";
+import { normalizeSize } from "../../helperFns/sizeNormalizer.js";
 import mongoose from "mongoose";
+
+const matchesSize = (docSize, targetSize) =>
+  docSize === targetSize || normalizeSize(docSize) === normalizeSize(targetSize);
 
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', '4XL', '5XL', 'FREE', 'ONESIZE'];
 const sortSizesHelper = (a, b) => {
@@ -41,13 +45,13 @@ export const addToCourierCart = async (req, res) => {
         ...(mongoose.Types.ObjectId.isValid(productId) ? [{ _id: productId }] : []),
         ...(mongoose.Types.ObjectId.isValid(variantId) ? [{ _id: variantId }] : []),
       ],
-      size: size,
       isDeleted: { $ne: true }
     });
-    const matchedDoc = matchingFlatVariants.find(v =>
+    const sizeMatches = matchingFlatVariants.filter(v => matchesSize(v.size, size));
+    const matchedDoc = sizeMatches.find(v =>
       v._id.toString() === variantId ||
       generateColorVariantId(v.styleGroupId || productId, v.color?.name) === variantId
-    ) || matchingFlatVariants[0];
+    ) || sizeMatches[0];
 
     if (!matchedDoc) return res.status(404).json({ message: "Product variant size not found" });
 
@@ -123,18 +127,18 @@ export const getCourierCart = async (req, res) => {
     for (const item of cart.items) {
       if (!item.productId) continue;
       const styleGroupId = item.productId.toString();
-      const siblings = await ProductFlat.find({
+      const allSiblings = await ProductFlat.find({
         $or: [
           { styleGroupId },
           ...(mongoose.Types.ObjectId.isValid(styleGroupId) ? [{ _id: styleGroupId }] : [])
         ],
-        size: item.size,
         isDeleted: { $ne: true }
       })
         .populate('categoryId')
         .populate('subCategoryId')
         .populate('brandId')
         .lean();
+      const siblings = allSiblings.filter(v => matchesSize(v.size, item.size));
       if (siblings.length > 0) {
         const matched = siblings.find(
           (v) => v._id.toString() === item.variantId.toString() || generateColorVariantId(styleGroupId, v.color?.name) === item.variantId.toString()

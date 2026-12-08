@@ -14,14 +14,11 @@ import { calculateDeliveryCharge } from "../../helperFns/deliveryChargeFns.js";
 import { isWithinTBRadius } from "../../helperFns/geoHelpers.js";
 import razorpay from '../../config/RazorPay.js';
 import crypto from 'crypto';
-import { calculateFinalBilling } from "../../helperFns/calculateFinalBilling.js";
 import { enqueueOrder } from "../../helperFns/orderFns.js";
 import { notifyOrderEvent } from "../../helperFns/notificationHelper.js";
 import { isBackendInTestMode } from "../../helperFns/testModeHelper.js";
 import mongoose from 'mongoose';
-import { findBestOffers, recordOfferUsage, validateOfferEligibility, getApplicableAmount, calculateDiscount } from '../../services/offerEngine.js';
-import Offer from '../../models/offer.model.js';
-import OfferUsage from '../../models/offerUsage.model.js';
+import { findBestOffers, recordOfferUsage } from '../../services/offerEngine.js';
 import Zone from "../../models/zone.model.js";
 import { inferZone } from "../../utils/zoneInfer.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
@@ -31,6 +28,11 @@ import { sendMerchantPaymentReceiptEmail } from "../../services/mail.service.js"
 import { createWarehouseTBOrder } from "./warehouseOrder.controllers.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
+import {
+  applyItemSelectionsOnOrder,
+  syncCouponOnOrder,
+  recalculateOrderBilling,
+} from "../../helperFns/postTrialOrderHelper.js";
 
 
 export const createRazorpayOrder = async (req, res) => {
@@ -255,9 +257,13 @@ export const createRazorpayOrder = async (req, res) => {
             title: offer.title,
             description: offer.description || '',
             couponCode: offer.couponCode || null,
+            type: offer.type,
+            requiresCoupon: Boolean(offer.requiresCoupon),
+            autoApply: Boolean(offer.autoApply),
             scope: offer.scope,
             discountType: offer.discountType,
             discountValue: offer.discountValue,
+            maxDiscount: offer.maxDiscount ?? null,
             discountApplied: offer.discountAmount,
             freeDelivery: offer.freeDelivery || false,
             freeReturn: offer.freeReturn || offer.freeDelivery || false,
@@ -1046,32 +1052,14 @@ export const getAllOrders = async (req, res) => {
   }
 };
 
-const buildAcceptedMerchantTotals = (order, acceptedItems, acceptedSubtotal) => {
-  const merchantTotals = {};
-  const fallbackMidStr = order.merchantId?._id
-    ? order.merchantId._id.toString()
-    : (order.merchantId?.toString() || order.sourceMerchantId?.toString() || order.warehouseId?.toString() || 'flashmart');
-  for (const item of acceptedItems) {
-    const itMid = item.merchantId?._id
-      ? item.merchantId._id.toString()
-      : (item.merchantId?.toString() || fallbackMidStr);
-    merchantTotals[itMid] = (merchantTotals[itMid] || 0) + (Number(item.price || 0) * (Number(item.quantity) || 1));
-  }
-  if (acceptedSubtotal > 0 && acceptedItems.every(i => !i.merchantId)) {
-    merchantTotals[fallbackMidStr] = acceptedSubtotal;
-  }
-  return merchantTotals;
-};
-
 export const initiateReturn = async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
-
     let { orderId } = req.params;
-
     orderId = orderId.replace(/^["']|["']$/g, '').trim();
+    const userId = req.user?.userId || req.user?._id;
 
     const { items, couponCode, removeCoupon } = req.body; // Expected payload: array of { itemId, tryStatus: "keep"|"return", returnReason }, optional couponCode
 
@@ -1088,6 +1076,18 @@ export const initiateReturn = async (req, res) => {
       return res.status(404).json({ message: "Order not found" });
     }
 
+    if (userId && order.userId && order.userId.toString() !== userId.toString()) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(403).json({ message: "Forbidden: You do not own this order" });
+    }
+
+    if (order.paymentStatus === "paid") {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: "Payment already completed for this order" });
+    }
+
     // Validate that all itemIds exist in the order
     const orderItemIds = order.items.map(item => item._id.toString());
     const invalidItem = items.find(
@@ -1099,189 +1099,40 @@ export const initiateReturn = async (req, res) => {
       return res.status(400).json({ message: `Item with id ${invalidItem.itemId} not found in order` });
     }
 
-    let keptItemsCount = 0;
-    let returnedItemsCount = 0;
-    let baseAmount = 0;
-
-    // Process each item from payload
-    for (const payloadItem of items) {
-      const orderItem = order.items.id(payloadItem.itemId);
-
-      if (!orderItem || orderItem.status === 'out_of_stock') continue;
-
-      if (payloadItem.tryStatus === "keep" || payloadItem.tryStatus === "accepted") {
-        orderItem.tryStatus = "accepted"; // User decided to keep
-        orderItem.returnReason = null;
-        keptItemsCount++;
-        baseAmount += orderItem.price * orderItem.quantity;
-      } else if (payloadItem.tryStatus === "return" || payloadItem.tryStatus === "returned") {
-        orderItem.tryStatus = "returned";
-        orderItem.returnReason = (payloadItem.returnReason && payloadItem.returnReason.trim()) ? payloadItem.returnReason.trim() : null; // optional reason
-        returnedItemsCount++;
-      }
+    const selectionRes = applyItemSelectionsOnOrder(order, items);
+    if (!selectionRes.ok) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(selectionRes.status || 400).json({ message: selectionRes.message });
     }
+    const { keptItemsCount, returnedItemsCount } = selectionRes;
 
-    // === If couponCode is provided in payload, attach/update it on order ===
-    if (removeCoupon === true) {
-      if (order.appliedOffers) {
-        order.appliedOffers = order.appliedOffers.filter(o => !o.couponCode || o.autoApply || o.requiresCoupon === false);
-      }
-      order.couponCode = null;
-    } else if (couponCode && typeof couponCode === 'string' && couponCode.trim()) {
-      const normalizedCoupon = couponCode.trim().toUpperCase();
-      const couponOffer = await Offer.findOne({
-        couponCode: normalizedCoupon,
-        isActive: true,
-      }).session(session).lean();
-
-      if (couponOffer) {
-        if (!order.appliedOffers) order.appliedOffers = [];
-        const couponOfferIdStr = couponOffer._id.toString();
-        const alreadyOnOrder = order.appliedOffers.some(
-          o => o.offerId?.toString() === couponOfferIdStr
-        );
-        if (!alreadyOnOrder && couponOffer.maxUsagePerUser) {
-          const priorUsages = await OfferUsage.countDocuments({
-            userId,
-            offerId: couponOffer._id,
-            orderId: { $ne: order._id },
-          });
-          if (priorUsages >= couponOffer.maxUsagePerUser) {
-            await session.abortTransaction();
-            session.endSession();
-            return res.status(400).json({
-              success: false,
-              message: 'You have already used this offer',
-            });
-          }
-        }
-        order.appliedOffers = order.appliedOffers.filter(
-          o => !o.couponCode && !o.requiresCoupon && o.offerId?.toString() !== couponOfferIdStr
-        );
-        order.appliedOffers.push({
-          offerId: couponOffer._id,
-          couponCode: couponOffer.couponCode,
-          requiresCoupon: Boolean(couponOffer.requiresCoupon),
-          title: couponOffer.title,
-          scope: couponOffer.scope || 'admin',
-          discountType: couponOffer.discountType,
-          discountValue: couponOffer.discountValue,
-          discountApplied: 0,
-          freeDelivery: Boolean(couponOffer.freeDelivery || couponOffer.type === 'FREE_DELIVERY'),
-          freeReturn: Boolean(couponOffer.freeReturn || couponOffer.freeDelivery || couponOffer.type === 'FREE_DELIVERY'),
-          freeWaiting: Boolean(couponOffer.freeWaiting || couponOffer.freeDelivery || couponOffer.type === 'FREE_DELIVERY'),
-        });
-        order.couponCode = couponOffer.couponCode;
-      }
-    }
-
-    // === Recalculate billing with offers for kept items ===
-    let recalculatedDiscount = 0;
-    const acceptedItems = order.items.filter(
-      item => item.status !== 'out_of_stock' && (item.tryStatus === "accepted" || item.tryStatus === "keep" || item.tryStatus === "not-triable")
-    );
-    const acceptedSubtotal = Math.round(baseAmount);
-
-    if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const seenOfferIds = new Set();
-      order.appliedOffers = order.appliedOffers.filter(o => {
-        const idStr = o.offerId?.toString();
-        if (!idStr) return true;
-        if (seenOfferIds.has(idStr)) return false;
-        seenOfferIds.add(idStr);
-        return true;
-      });
-
-      const merchantTotals = buildAcceptedMerchantTotals(order, acceptedItems, acceptedSubtotal);
-
-      const cartContext = {
-        items: acceptedItems,
-        subtotal: acceptedSubtotal,
-        merchantTotals,
-      };
-
-      for (let i = 0; i < order.appliedOffers.length; i++) {
-        const appliedOffer = order.appliedOffers[i];
-        try {
-          const offerDoc = await Offer.findById(appliedOffer.offerId).session(session).lean();
-          if (offerDoc) {
-            let isStillValid = true;
-            if (offerDoc.conditions?.minCartValue > 0 && acceptedSubtotal < offerDoc.conditions.minCartValue) {
-              isStillValid = false;
-            }
-            if (offerDoc.conditions?.minOrderValue > 0 && acceptedSubtotal < offerDoc.conditions.minOrderValue) {
-              isStillValid = false;
-            }
-
-            if (isStillValid) {
-              order.appliedOffers[i].freeDelivery = Boolean(offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-              order.appliedOffers[i].freeReturn = Boolean(offerDoc.freeReturn || offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-              order.appliedOffers[i].freeWaiting = Boolean(offerDoc.freeWaiting || offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-
-              if (acceptedSubtotal > 0) {
-                const applicableAmount = getApplicableAmount(offerDoc, cartContext);
-                if (applicableAmount > 0) {
-                  const discount = calculateDiscount(offerDoc, applicableAmount);
-                  recalculatedDiscount += discount;
-                  order.appliedOffers[i].discountApplied = discount;
-                } else {
-                  order.appliedOffers[i].discountApplied = 0;
-                }
-              } else {
-                order.appliedOffers[i].discountApplied = 0;
-              }
-            } else {
-              order.appliedOffers[i].discountApplied = 0;
-            }
-          }
-        } catch (e) {
-          console.error('Failed to recalculate offer in initiateReturn:', e);
-        }
-      }
-    }
-
-    recalculatedDiscount = Math.min(recalculatedDiscount, acceptedSubtotal);
-
-    const hasFreeDeliveryOffer = Boolean(order.appliedOffers?.some(o => o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeDelivery = order.deliveryCharge === 0 || order.originalDeliveryCharge === 0;
-    const hasFreeDelivery = hasFreeDeliveryOffer || isInherentlyFreeDelivery;
-
-    const hasFreeReturnOffer = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeReturn || o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeReturn = order.returnCharge === 0 || order.originalReturnCharge === 0;
-    const hasFreeReturn = hasFreeReturnOffer || isInherentlyFreeReturn;
-
-    const hasFreeWaiting = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeWaiting || o.freeDelivery || o.type === 'FREE_DELIVERY'));
-
-    const billing = calculateFinalBilling({
-      orderItems: order.items,
-      deliveryCharge: hasFreeDelivery ? 0 : (order.originalDeliveryCharge ?? order.deliveryCharge ?? 60),
-      returnCharge: hasFreeReturn ? 0 : (order.originalReturnCharge ?? order.returnCharge ?? 40),
-      deliveryTip: order.finalBilling?.deliveryTip || 0,
-      trialPhaseStart: order.trialPhaseStart,
-      trialPhaseEnd: order.trialPhaseEnd,
-      discountToApply: recalculatedDiscount,
-      freeWaiting: hasFreeWaiting,
-      freeDelivery: hasFreeDelivery,
-      freeReturn: hasFreeReturn,
+    const couponRes = await syncCouponOnOrder({
+      order,
+      userId: userId || order.userId,
+      couponCode,
+      removeCoupon,
+      session,
     });
+    if (!couponRes.ok) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(couponRes.status || 400).json({
+        success: false,
+        message: couponRes.message,
+      });
+    }
 
-    order.finalBilling.baseAmount = billing.baseAmount;
-    order.finalBilling.discount = recalculatedDiscount + billing.returnChargeDeduction;
-    order.finalBilling.deliveryCharge = billing.deliveryCharge;
-    order.finalBilling.totalPayable = billing.totalPayable;
+    await recalculateOrderBilling({ order, session });
 
-    // Determine final order status
-    if (returnedItemsCount === order.items.length) {
-      order.orderStatus = "selection_made";
-      order.customerDeliveryStatus = "completed";
-      order.deliveryRiderStatus = "try_phase"; // Rider will pick up all returns
-    } else if (keptItemsCount === order.items.length) {
-      order.orderStatus = "selection_made";
+    // Never mark customerDeliveryStatus as 'completed' until Trial-End OTP and payment are finalized
+    order.orderStatus = "selection_made";
+    order.customerDeliveryStatus = "awaiting_payment";
+    if (!order.deliveryRiderStatus || order.deliveryRiderStatus === "at_delivery") {
       order.deliveryRiderStatus = "try_phase";
-      order.customerDeliveryStatus = "awaiting_payment";
-    } else {
-      order.orderStatus = "selection_made";
-      order.customerDeliveryStatus = "awaiting_payment";
+    }
+    if (!order.trialPhaseEnd && !order.otp) {
+      order.otp = Math.floor(1000 + Math.random() * 9000);
     }
 
     // Note: trialPhaseEnd will be recorded when the delivery partner verifies the customer's OTP
@@ -1289,7 +1140,7 @@ export const initiateReturn = async (req, res) => {
     
     await logAuditEvent({
       action: "TRY_PHASE_COMPLETED",
-      message: `Try phase completed for order #${order._id.toString().slice(-5).toUpperCase()}. Kept: ${keptItemsCount}, Returned: ${returnedItemsCount}`,
+      message: `Try phase selection recorded for order #${order._id.toString().slice(-5).toUpperCase()}. Kept: ${keptItemsCount}, Returned: ${returnedItemsCount}`,
       status: "success",
       orderId: order._id,
       userId: order.userId,
@@ -1305,12 +1156,12 @@ export const initiateReturn = async (req, res) => {
     await session.commitTransaction();
     session.endSession();
     
-    // Emit real-time update (assuming you have socket.io set up)
+    // Emit real-time update
     const io = getIO();
     emitOrderUpdate(io, orderId, order);
 
     return res.status(200).json({
-      message: "Try phase completed successfully",
+      message: "Selection recorded. Share OTP with delivery partner to conclude trial.",
       order,
       summary: {
         kept: keptItemsCount,
@@ -1327,6 +1178,66 @@ export const initiateReturn = async (req, res) => {
   }
 };
 
+/**
+ * Apply or remove a coupon directly on an active Try & Buy order (Stage 1 / Stage 3)
+ * and sync updated finalBilling in real time to both Customer and Rider apps.
+ */
+export const updateOrderCoupon = async (req, res) => {
+  try {
+    let { orderId } = req.params;
+    orderId = orderId.replace(/^["']|["']$/g, '').trim();
+    const userId = req.user?.userId || req.user?._id;
+    const { couponCode, removeCoupon, items } = req.body || {};
+
+    const order = await Order.findOne({ _id: orderId, userId })
+      .populate("items.productId")
+      .populate("merchantId");
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+    if (order.paymentStatus === "paid") {
+      return res.status(400).json({ success: false, message: "Payment already completed for this order" });
+    }
+    if (["cancelled", "rejected", "completed"].includes(order.orderStatus)) {
+      return res.status(400).json({ success: false, message: `Cannot update coupon on ${order.orderStatus} order` });
+    }
+
+    if (Array.isArray(items) && items.length > 0 && !order.trialPhaseEnd) {
+      applyItemSelectionsOnOrder(order, items);
+    }
+
+    const couponRes = await syncCouponOnOrder({
+      order,
+      userId,
+      couponCode,
+      removeCoupon: Boolean(removeCoupon),
+    });
+    if (!couponRes.ok) {
+      return res.status(couponRes.status || 400).json({
+        success: false,
+        message: couponRes.message,
+      });
+    }
+
+    const { billing } = await recalculateOrderBilling({ order });
+    await order.save();
+
+    const io = getIO();
+    emitOrderUpdate(io, orderId, order);
+
+    return res.status(200).json({
+      success: true,
+      message: removeCoupon ? "Coupon removed from order" : "Coupon applied to order",
+      order,
+      finalBilling: order.finalBilling,
+      breakdown: billing,
+    });
+  } catch (error) {
+    console.error("Update order coupon error:", error);
+    return res.status(500).json({ success: false, message: "Failed to update order coupon" });
+  }
+};
+
 export const getOrderById = async (req, res) => {
   try {
     const { orderId } = req.params;
@@ -1334,7 +1245,7 @@ export const getOrderById = async (req, res) => {
 
     let order = await Order.findById(cleanOrderId)
       .select('-deliveryTracking -razorpayPaymentId -razorpayOrderId')
-      .populate('deliveryRiderId', 'name phone location')
+      .populate('deliveryRiderId', 'fullName name phone location')
       .populate('merchantId', 'shopName name address phone')
       .populate('involvedMerchantIds', 'shopName name')
       .populate('warehouseId', 'name code address phone')
@@ -1390,7 +1301,7 @@ export const getOrderById = async (req, res) => {
     // Include deliveryRiderDetails if deliveryRiderId is populated
     if (order.deliveryRiderId && typeof order.deliveryRiderId === 'object') {
       order.deliveryRiderDetails = {
-        name: order.deliveryRiderId.name,
+        name: order.deliveryRiderId.fullName || order.deliveryRiderId.name,
         phone: order.deliveryRiderId.phone,
         location: order.deliveryRiderId.location,
       };
@@ -1405,10 +1316,10 @@ export const getOrderById = async (req, res) => {
 
 export const createFinalPaymentRazorpayOrder = async (req, res) => {
   try {
-    const { orderId } = req.params;
+    let { orderId } = req.params;
+    orderId = orderId ? String(orderId).replace(/^["']|["']$/g, '').trim() : '';
     const userId = req.user.userId;
     const { items, couponCode, removeCoupon } = req.body;
-    console.log(req.body);
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: "Items array with tryStatus is required" });
@@ -1427,216 +1338,29 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
       return res.status(400).json({ message: "Payment already completed for this order" });
     }
 
-    // === STEP 1: Update item tryStatus ===
-    for (const payloadItem of items) {
-      const orderItem = order.items.id(payloadItem.itemId);
-
-      if (!orderItem || orderItem.status === 'out_of_stock') continue;
-
-      if (payloadItem.tryStatus === "keep" || payloadItem.tryStatus === "accepted") {
-        orderItem.tryStatus = "accepted";
-        orderItem.returnReason = null;
-      } else if (payloadItem.tryStatus === "return" || payloadItem.tryStatus === "returned") {
-        orderItem.tryStatus = "returned";
-        orderItem.returnReason = (payloadItem.returnReason && payloadItem.returnReason.trim()) ? payloadItem.returnReason.trim() : null;
-      }
+    const selectionRes = applyItemSelectionsOnOrder(order, items);
+    if (!selectionRes.ok) {
+      return res.status(selectionRes.status || 400).json({ message: selectionRes.message });
     }
 
-    // If user chooses to keep nothing
-    const acceptedItems = order.items.filter(
-      item => item.status !== 'out_of_stock' && (item.tryStatus === "accepted" || item.tryStatus === "keep" || item.tryStatus === "not-triable")
-    );
-
-    if (acceptedItems.length === 0) {
-      order.orderStatus = "selection_made";
-      order.customerDeliveryStatus = 'awaiting_payment';
-      order.deliveryRiderStatus = "try_phase";
-
-      // Ensure valid OTP exists for the customer to share with the rider
-      if (!order.otp) {
-        order.otp = Math.floor(1000 + Math.random() * 9000);
-      }
-
-      await order.save();
-      const io = getIO();
-      emitOrderUpdate(io, orderId, order);
-    }
-
-    // === If a couponCode is submitted in final payment request, attach it to order ===
-    if (removeCoupon === true) {
-      if (order.appliedOffers) {
-        order.appliedOffers = order.appliedOffers.filter(o => !o.couponCode || o.autoApply || o.requiresCoupon === false);
-      }
-      order.couponCode = null;
-    } else if (couponCode && typeof couponCode === 'string' && couponCode.trim()) {
-      const normalizedCoupon = couponCode.trim().toUpperCase();
-      const couponOffer = await Offer.findOne({
-        couponCode: normalizedCoupon,
-        isActive: true,
-      }).lean();
-
-      if (couponOffer) {
-        if (!order.appliedOffers) order.appliedOffers = [];
-        const couponOfferIdStr = couponOffer._id.toString();
-        const alreadyOnOrder = order.appliedOffers.some(
-          o => o.offerId?.toString() === couponOfferIdStr
-        );
-        if (!alreadyOnOrder && couponOffer.maxUsagePerUser) {
-          const priorUsages = await OfferUsage.countDocuments({
-            userId,
-            offerId: couponOffer._id,
-            orderId: { $ne: order._id },
-          });
-          if (priorUsages >= couponOffer.maxUsagePerUser) {
-            return res.status(400).json({
-              success: false,
-              message: 'You have already used this offer',
-            });
-          }
-        }
-        order.appliedOffers = order.appliedOffers.filter(
-          o => !o.couponCode && !o.requiresCoupon && o.offerId?.toString() !== couponOfferIdStr
-        );
-        order.appliedOffers.push({
-          offerId: couponOffer._id,
-          couponCode: couponOffer.couponCode,
-          requiresCoupon: Boolean(couponOffer.requiresCoupon),
-          title: couponOffer.title,
-          scope: couponOffer.scope || 'admin',
-          discountType: couponOffer.discountType,
-          discountValue: couponOffer.discountValue,
-          discountApplied: 0,
-          freeDelivery: Boolean(couponOffer.freeDelivery || couponOffer.type === 'FREE_DELIVERY'),
-          freeReturn: Boolean(couponOffer.freeReturn || couponOffer.freeDelivery || couponOffer.type === 'FREE_DELIVERY'),
-          freeWaiting: Boolean(couponOffer.freeWaiting || couponOffer.freeDelivery || couponOffer.type === 'FREE_DELIVERY'),
-        });
-        order.couponCode = couponOffer.couponCode;
-      }
-    }
-
-    // === NEW: Recalculate Offers based strictly on kept items ===
-    let recalculatedDiscount = 0;
-    const acceptedSubtotal = acceptedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    
-    if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const seenOfferIds = new Set();
-      order.appliedOffers = order.appliedOffers.filter(o => {
-        const idStr = o.offerId?.toString();
-        if (!idStr) return true;
-        if (seenOfferIds.has(idStr)) return false;
-        seenOfferIds.add(idStr);
-        return true;
+    const couponRes = await syncCouponOnOrder({
+      order,
+      userId,
+      couponCode,
+      removeCoupon,
+    });
+    if (!couponRes.ok) {
+      return res.status(couponRes.status || 400).json({
+        success: false,
+        message: couponRes.message,
       });
-
-      const merchantTotals = buildAcceptedMerchantTotals(order, acceptedItems, acceptedSubtotal);
-      
-      const cartContext = {
-        items: acceptedItems,
-        subtotal: acceptedSubtotal,
-        merchantTotals,
-      };
-
-      for (let i = 0; i < order.appliedOffers.length; i++) {
-        const appliedOffer = order.appliedOffers[i];
-        try {
-          const offerDoc = await Offer.findById(appliedOffer.offerId).lean();
-          if (offerDoc) {
-            let isStillValid = true;
-            
-            // Check thresholds against accepted items subtotal
-            if (offerDoc.conditions?.minCartValue > 0 && acceptedSubtotal < offerDoc.conditions.minCartValue) {
-              isStillValid = false;
-            }
-            if (offerDoc.conditions?.minOrderValue > 0 && acceptedSubtotal < offerDoc.conditions.minOrderValue) {
-              isStillValid = false;
-            }
-
-            if (isStillValid) {
-              // Launch Mode: Free delivery, free return, and free waiting remain active when eligible,
-              // even if 0 items are accepted/kept.
-              order.appliedOffers[i].freeDelivery = Boolean(offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-              order.appliedOffers[i].freeReturn = Boolean(offerDoc.freeReturn || offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-              order.appliedOffers[i].freeWaiting = Boolean(offerDoc.freeWaiting || offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-
-              if (acceptedSubtotal > 0) {
-                const applicableAmount = getApplicableAmount(offerDoc, cartContext);
-                if (applicableAmount > 0) {
-                  const discount = calculateDiscount(offerDoc, applicableAmount);
-                  recalculatedDiscount += discount;
-                  order.appliedOffers[i].discountApplied = discount; // Update DB record
-                } else {
-                   order.appliedOffers[i].discountApplied = 0;
-                }
-              } else {
-                order.appliedOffers[i].discountApplied = 0;
-              }
-            } else {
-              // Threshold not met anymore -> lose offer completely
-              order.appliedOffers[i].discountApplied = 0;
-              order.appliedOffers[i].freeDelivery = false;
-              order.appliedOffers[i].freeReturn = false;
-              order.appliedOffers[i].freeWaiting = false;
-            }
-          }
-        } catch (e) {
-          console.error('Failed to recalculate offer for final billing:', e);
-        }
-      }
     }
 
-    // Ensure total recalculated discount never exceeds accepted items subtotal
-    recalculatedDiscount = Math.min(recalculatedDiscount, acceptedSubtotal);
-
-    // === STEP 2: Use Helper Function for Billing Calculation ===
-    const effectiveTrialEnd = order.trialPhaseEnd || new Date();
-    
-    // Free delivery/return applies if an active offer grants it,
-    // or if the order originally had 0 base delivery fee
-    const hasFreeDeliveryOffer = Boolean(order.appliedOffers?.some(o => o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeDelivery = order.deliveryCharge === 0 || order.originalDeliveryCharge === 0;
-    const hasFreeDelivery = hasFreeDeliveryOffer || isInherentlyFreeDelivery;
-
-    const hasFreeReturnOffer = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeReturn || o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeReturn = order.returnCharge === 0 || order.originalReturnCharge === 0;
-    const hasFreeReturn = hasFreeReturnOffer || isInherentlyFreeReturn;
-
-    const hasFreeWaiting = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeWaiting || o.freeDelivery || o.type === 'FREE_DELIVERY'));
-
-    const effectiveDeliveryCharge = hasFreeDelivery ? 0 : (order.originalDeliveryCharge ?? order.deliveryCharge ?? 60);
-    const effectiveReturnCharge = hasFreeReturn ? 0 : (order.originalReturnCharge ?? order.returnCharge ?? 40);
-
-    const billing = calculateFinalBilling({
-      orderItems: order.items,
-      deliveryCharge: effectiveDeliveryCharge,
-      returnCharge: effectiveReturnCharge,
-      deliveryTip: order.finalBilling?.deliveryTip || 0,
-      trialPhaseStart: order.trialPhaseStart,
-      trialPhaseEnd: effectiveTrialEnd,
-      discountToApply: recalculatedDiscount,
-      freeWaiting: hasFreeWaiting,
-      freeDelivery: hasFreeDelivery,
-      freeReturn: hasFreeReturn,
+    const { billing, acceptedItems } = await recalculateOrderBilling({
+      order,
+      trialEndFallback: new Date(),
     });
 
-    // If order has free waiting, overtime penalty is always 0
-    const finalOvertimePenalty = hasFreeWaiting ? 0 : (order.overtimePenalty > 0 ? order.overtimePenalty : billing.overtimePenalty);
-
-    console.log("Recalculated Final Billing Payload:", billing);
-
-    // === STEP 3: Save billing into DB (Update, don't overwrite) ===
-    order.finalBilling.baseAmount = billing.baseAmount;
-    order.finalBilling.gst = billing.gst;
-    order.finalBilling.discount = recalculatedDiscount + billing.returnChargeDeduction; 
-    order.finalBilling.overtimePenalty = finalOvertimePenalty;
-    order.finalBilling.deliveryCharge = billing.deliveryCharge;
-    order.finalBilling.totalPayable = Math.max(
-      0,
-      (billing.baseAmount || 0) + finalOvertimePenalty + (billing.effectiveReturnCharge || 0) + (billing.deliveryCharge || 0) + (billing.deliveryTip || 0) - recalculatedDiscount
-    ); 
-
-    // Note: deliveryTip and serviceGST are already in order.finalBilling from step 1
-
-    order.overtimePenalty = finalOvertimePenalty;
     await order.save();
 
     // If nothing is payable (e.g. ₹0 due), complete directly without Razorpay
@@ -1695,6 +1419,12 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
             isBusy: false,
             isAvailable: true,
           });
+          const { setRiderMeta, getRiderMeta } = await import("../../helperFns/deliveryRiderFns.js");
+          const meta = await getRiderMeta(order.deliveryRiderId.toString());
+          await setRiderMeta(order.deliveryRiderId.toString(), meta?.zoneId || 'global', {
+            isBusy: "false",
+            assignedOrderId: "",
+          });
         } catch (e) {
           console.error("Rider free cleanup error (non-fatal):", e);
         }
@@ -1714,14 +1444,21 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
       const cashCollectedPayload = {
         orderId: String(orderId),
         amountCollected: 0,
-        hasReturns: acceptedItems.length === 0,
+        hasReturns: (order.items || []).some(i => i.status !== 'out_of_stock' && i.tryStatus === 'returned'),
         paymentStatus: 'paid',
         orderStatus: order.orderStatus,
         customerDeliveryStatus: order.customerDeliveryStatus,
       };
-      io.to(String(orderId)).emit('cashCollected', cashCollectedPayload);
-      if (order._id && String(order._id) !== String(orderId)) {
-        io.to(String(order._id)).emit('cashCollected', cashCollectedPayload);
+      if (io) {
+        io.to(String(orderId)).emit('cashCollected', cashCollectedPayload);
+        if (order._id && String(order._id) !== String(orderId)) {
+          io.to(String(order._id)).emit('cashCollected', cashCollectedPayload);
+        }
+        const cleanUserId = String(userId).replace(/^["']|["']$/g, '').trim();
+        io.to(`user:${cleanUserId}`).emit('cashCollected', cashCollectedPayload);
+        if (order.deliveryRiderId) {
+          io.to(`rider:${order.deliveryRiderId.toString()}`).emit('cashCollected', cashCollectedPayload);
+        }
       }
 
       return res.status(200).json({
@@ -1771,7 +1508,7 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
       contact: order.deliveryLocation.phone,
       name: order.deliveryLocation.name,
       email: req.user.email || "customer@example.com",
-      breakdown: billing, // ⬅ clean!
+      breakdown: billing,
     });
 
   } catch (error) {
@@ -1994,7 +1731,7 @@ export const verifyFinalPaymentCod = async (req, res) => {
   session.startTransaction();
 
   try {
-    const { orderId, items } = req.body;
+    const { orderId, items, couponCode, removeCoupon } = req.body;
     const userId = req.user.userId;
 
     let cleanOrderId = orderId;
@@ -2020,125 +1757,42 @@ export const verifyFinalPaymentCod = async (req, res) => {
     }
 
     // === STEP 1: Update item tryStatus ===
-    for (const payloadItem of items) {
-      const orderItem = order.items.id(payloadItem.itemId);
-      if (!orderItem || orderItem.status === 'out_of_stock') continue;
-
-      if (payloadItem.tryStatus === "keep" || payloadItem.tryStatus === "accepted") {
-        orderItem.tryStatus = "accepted";
-        orderItem.returnReason = null;
-      } else if (payloadItem.tryStatus === "return" || payloadItem.tryStatus === "returned") {
-        orderItem.tryStatus = "returned";
-        orderItem.returnReason = (payloadItem.returnReason && payloadItem.returnReason.trim()) ? payloadItem.returnReason.trim() : null;
+    if (Array.isArray(items) && items.length > 0) {
+      const selectionRes = applyItemSelectionsOnOrder(order, items);
+      if (!selectionRes.ok) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(selectionRes.status || 400).json({
+          success: false,
+          message: selectionRes.message,
+        });
       }
     }
-
-    const acceptedItems = order.items.filter(
-      item => item.status !== 'out_of_stock' && (item.tryStatus === "accepted" || item.tryStatus === "not-triable")
-    );
 
     if (!order.trialPhaseEnd) {
       order.trialPhaseEnd = new Date();
     }
 
-    // === Recalculate Offers ===
-    let recalculatedDiscount = 0;
-    const acceptedSubtotal = acceptedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-
-    if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const seenOfferIds = new Set();
-      order.appliedOffers = order.appliedOffers.filter(o => {
-        const idStr = o.offerId?.toString();
-        if (!idStr) return true;
-        if (seenOfferIds.has(idStr)) return false;
-        seenOfferIds.add(idStr);
-        return true;
+    const couponRes = await syncCouponOnOrder({
+      order,
+      userId,
+      couponCode,
+      removeCoupon,
+      session,
+    });
+    if (!couponRes.ok) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(couponRes.status || 400).json({
+        success: false,
+        message: couponRes.message,
       });
-
-      const merchantTotals = buildAcceptedMerchantTotals(order, acceptedItems, acceptedSubtotal);
-      
-      const cartContext = {
-        items: acceptedItems,
-        subtotal: acceptedSubtotal,
-        merchantTotals,
-      };
-
-      for (let i = 0; i < order.appliedOffers.length; i++) {
-        const appliedOffer = order.appliedOffers[i];
-        try {
-          const offerDoc = await Offer.findById(appliedOffer.offerId).lean();
-          if (offerDoc) {
-            let isStillValid = true;
-            // Check thresholds against accepted items subtotal
-            if (offerDoc.conditions?.minCartValue > 0 && acceptedSubtotal < offerDoc.conditions.minCartValue) {
-              isStillValid = false;
-            }
-            if (offerDoc.conditions?.minOrderValue > 0 && acceptedSubtotal < offerDoc.conditions.minOrderValue) {
-              isStillValid = false;
-            }
-
-            if (isStillValid) {
-              // Launch Mode: Free delivery, free return, and free waiting remain active when eligible,
-              // even if 0 items are accepted/kept.
-              order.appliedOffers[i].freeDelivery = Boolean(offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-              order.appliedOffers[i].freeReturn = Boolean(offerDoc.freeReturn || offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-              order.appliedOffers[i].freeWaiting = Boolean(offerDoc.freeWaiting || offerDoc.freeDelivery || offerDoc.type === 'FREE_DELIVERY');
-
-              if (acceptedSubtotal > 0) {
-                const applicableAmount = getApplicableAmount(offerDoc, cartContext);
-                if (applicableAmount > 0) {
-                  const discount = calculateDiscount(offerDoc, applicableAmount);
-                  recalculatedDiscount += discount;
-                  order.appliedOffers[i].discountApplied = discount;
-                } else {
-                  order.appliedOffers[i].discountApplied = 0;
-                }
-              } else {
-                order.appliedOffers[i].discountApplied = 0;
-              }
-            } else {
-              // Threshold not met anymore -> lose offer completely
-              order.appliedOffers[i].discountApplied = 0;
-              order.appliedOffers[i].freeDelivery = false;
-              order.appliedOffers[i].freeReturn = false;
-              order.appliedOffers[i].freeWaiting = false;
-            }
-          }
-        } catch (e) {
-          console.error('Failed to recalculate offer for final billing (COD):', e);
-        }
-      }
     }
 
-    // Ensure total recalculated discount never exceeds accepted items subtotal
-    recalculatedDiscount = Math.min(recalculatedDiscount, acceptedSubtotal);
-
-    // Free delivery/return applies if an active offer grants it,
-    // or if the order originally had 0 base delivery fee
-    const hasFreeDeliveryOffer = Boolean(order.appliedOffers?.some(o => o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeDelivery = order.deliveryCharge === 0 || order.originalDeliveryCharge === 0;
-    const hasFreeDelivery = hasFreeDeliveryOffer || isInherentlyFreeDelivery;
-
-    const hasFreeReturnOffer = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeReturn || o.freeDelivery || o.type === 'FREE_DELIVERY'));
-    const isInherentlyFreeReturn = order.returnCharge === 0 || order.originalReturnCharge === 0;
-    const hasFreeReturn = hasFreeReturnOffer || isInherentlyFreeReturn;
-
-    const hasFreeWaiting = Boolean(hasFreeDeliveryOffer || order.appliedOffers?.some(o => o.freeWaiting));
-
-    const effectiveDeliveryCharge = hasFreeDelivery ? 0 : (order.originalDeliveryCharge ?? order.deliveryCharge ?? 60);
-    const effectiveReturnCharge = hasFreeReturn ? 0 : (order.originalReturnCharge ?? order.returnCharge ?? 40);
-
-    const billing = calculateFinalBilling({
-      orderItems: order.items,
-      deliveryCharge: effectiveDeliveryCharge,
-      returnCharge: effectiveReturnCharge,
-      deliveryTip: order.finalBilling?.deliveryTip || 0,
-      trialPhaseStart: order.trialPhaseStart,
-      trialPhaseEnd: order.trialPhaseEnd,
-      discountToApply: recalculatedDiscount,
-      freeWaiting: hasFreeWaiting,
-      freeDelivery: hasFreeDelivery,
-      freeReturn: hasFreeReturn,
+    const { billing, acceptedItems } = await recalculateOrderBilling({
+      order,
+      session,
+      trialEndFallback: order.trialPhaseEnd,
     });
 
     // Enforce 1000 limit for kept items cash payment
@@ -2160,12 +1814,6 @@ export const verifyFinalPaymentCod = async (req, res) => {
         message: "Liquid cash is not available for amounts greater than ₹1000. Only online payment is allowed."
       });
     }
-
-    order.finalBilling.baseAmount = billing.baseAmount;
-    order.finalBilling.gst = billing.gst;
-    order.finalBilling.discount = recalculatedDiscount + billing.returnChargeDeduction;
-    order.finalBilling.totalPayable = billing.totalPayable;
-    order.overtimePenalty = billing.overtimePenalty;
 
     const returnedItems = order.items.filter(item => item.status !== 'out_of_stock' && item.tryStatus === 'returned');
     const allItemsAccepted = returnedItems.length === 0;
@@ -2237,6 +1885,18 @@ export const verifyFinalPaymentCod = async (req, res) => {
       await session.commitTransaction();
       session.endSession();
 
+      // Record offer usage idempotently (important for 1-time / referral coupons on ₹0 orders)
+      if (order.appliedOffers && order.appliedOffers.length > 0) {
+        const orderModelName = order.constructor?.modelName || 'Order';
+        for (const offer of order.appliedOffers) {
+          if (offer.offerId) {
+            recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
+              console.error('Offer usage recording error in verifyFinalPaymentCod (non-fatal):', err.message)
+            );
+          }
+        }
+      }
+
       const { settleOrder } = await import("../../helperFns/orderSettlement.js");
       settleOrder(order).catch(err => console.error("Settlement failed asynchronously (COD 0 due):", err));
 
@@ -2251,7 +1911,14 @@ export const verifyFinalPaymentCod = async (req, res) => {
         orderStatus: order.orderStatus,
         customerDeliveryStatus: order.customerDeliveryStatus,
       };
-      io.to(order._id.toString()).emit('cashCollected', cashCollectedPayload);
+      if (io) {
+        io.to(order._id.toString()).emit('cashCollected', cashCollectedPayload);
+        const cleanUserId = String(userId).replace(/^["']|["']$/g, '').trim();
+        io.to(`user:${cleanUserId}`).emit('cashCollected', cashCollectedPayload);
+        if (order.deliveryRiderId) {
+          io.to(`rider:${order.deliveryRiderId.toString()}`).emit('cashCollected', cashCollectedPayload);
+        }
+      }
 
       return res.status(200).json({
         success: true,
@@ -2268,7 +1935,7 @@ export const verifyFinalPaymentCod = async (req, res) => {
     order.paymentMethod = "cod";
     order.paymentStatus = "pending";
     order.orderStatus = "selection_made";
-    order.customerDeliveryStatus = "in_progress";
+    order.customerDeliveryStatus = "awaiting_payment";
     order.deliveryRiderStatus = "collecting_cash";
 
     await order.save({ session });
@@ -2408,5 +2075,21 @@ export const reportUnresponsiveRider = async (req, res) => {
   } catch (error) {
     console.error("Report Unresponsive Rider Error:", error);
     return res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+export const downloadOrderInvoice = async (req, res) => {
+  try {
+    const { handleOrderInvoiceDownload } = await import("../../helperFns/invoiceHelper.js");
+    return await handleOrderInvoiceDownload({
+      Model: Order,
+      orderId: req.params.orderId,
+      userId: req.user?._id,
+      orderType: "try_and_buy",
+      res,
+    });
+  } catch (error) {
+    console.error("Download Order Invoice Error:", error);
+    return res.status(500).json({ success: false, message: "Failed to generate invoice" });
   }
 };

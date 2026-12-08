@@ -22,6 +22,7 @@ import {
   verifyMerchantReturnOtp,
   updateRiderLocation,
   getActiveOrder,
+  getOrderStatusForRider,
   confirmQrCollection,
   reportDeliveryFeeRefusal,
   confirmCashCollection,
@@ -66,6 +67,7 @@ router.post("/order/verifyOtpOnReturn", authMiddlewareRider, verifyOtpOnReturn);
 router.post("/order/reachedReturnMerchant", authMiddlewareRider, reachedReturnMerchant);   // ✅ was missing!
 router.post("/order/verifyMerchantReturnOtp", authMiddlewareRider, verifyMerchantReturnOtp);
 router.get("/order/active", authMiddlewareRider, getActiveOrder);
+router.get("/order/:orderId/status", authMiddlewareRider, getOrderStatusForRider);
 
 // Post-try delivery fee recovery (QR Collection)
 router.post("/orders/:orderId/confirm-qr-collection", authMiddlewareRider, confirmQrCollection);
