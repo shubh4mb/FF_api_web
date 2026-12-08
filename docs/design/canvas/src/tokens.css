@@ -1,0 +1,42 @@
+/* FlashFits design tokens. The ONLY file in the canvas that may contain colour values.
+   Default = today's app (FlashFitsv2/constants/theme.ts + the slate family used across screens).
+   A season is a block of overrides on .ph[data-theme="…"]; screens never name a colour. */
+.ph{
+  --brand:#00C2E8; --brand-2:#28DCF4; --brand-electric:#00F5FF; --brand-dark:#0088B8; --brand-deep:#046684;
+  --brand-soft:#E1FAFE; --brand-soft-line:#AEEFFA; --on-brand:#111418;
+  --ink:#0F172A; --ink-matte:#111418; --text-2:#475569; --muted:#5B6778; --faint:#94A3B8;
+  --bg:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9; --line:#E2E8F0; --line-2:#CBD5E1;
+  --ok:#047857; --ok-bright:#22C55E; --ok-soft:#ECFDF5; --warn:#B45309; --warn-soft:#FFFBEB; --err:#B91C1C; --err-soft:#FEF2F2;
+  --scrim:rgba(15,23,42,.55); --shadow:0 4px 14px rgba(15,23,42,.08);
+  /* roles a season may restyle */
+  --header-top:var(--brand); --header-mid:#FFFFFF; --header-ink:#0F172A;
+  --cta:#111418; --on-cta:#FFFFFF; --cta-2:#046684; --on-cta-2:#FFFFFF;
+  --accent:#0E7490; --accent-soft:#EBFDFF; --on-accent:#FFFFFF;
+  --strip-bg:#07121D; --strip-ink:#F1F5F9; --strip-muted:#94A3B8; --strip-spark:#00F5FF;
+  --hero-a:#0F172A; --hero-b:#1E293B; --hero-ink:#FFFFFF; --hero-muted:#CBD5E1;
+  --nav-bg:#FFFFFF; --nav-on:#111418; --nav-off:#64748B; --nav-main:#FFFFFF;
+  /* decorative (season art only) */
+  --deco-pine:#046684; --deco-pine-2:#0088B8; --deco-berry:#C81E3A; --deco-gold:#F2B84B; --deco-snow:#FFFFFF; --deco-wire:#475569;
+  --product-a:#E2E8F0; --product-b:#CBD5E1; --product-ink:#64748B;
+}
+/* Christmas · Evergreen — deep pine + cranberry + warm gold; cyan stays as the brand thread. */
+.ph[data-theme="evergreen"]{
+  --header-top:#0E3B2E; --header-mid:#0E3B2E; --header-ink:#FFFFFF;
+  --bg:#FBF8F2; --surface-2:#F4EFE4; --line:#E8E0CF;
+  --cta:#A4152F; --on-cta:#FFFFFF; --cta-2:#0E3B2E;
+  --accent:#A4152F; --accent-soft:#FCEBEE;
+  --strip-bg:#7A0F22; --strip-ink:#FFF7E8; --strip-muted:#F6C9CF; --strip-spark:#F2B84B;
+  --hero-a:#0E3B2E; --hero-b:#155743; --hero-muted:#BFE3D3;
+  --nav-main:#FFF7E8; --nav-off:#55606F; --warn:#9A4607;
+  --deco-pine:#1B6B4F; --deco-pine-2:#2E8B66; --deco-wire:#C9A86A;
+}
+/* Christmas · Frost — stays close to the brand cyan; matches the bundled Xmas app icon. */
+.ph[data-theme="frost"]{
+  --header-top:#7FE9FB; --header-mid:#DDF8FE; --header-ink:#06222E;
+  --bg:#F5FCFF; --surface-2:#EAF7FC; --line:#D6ECF5;
+  --cta:#06222E; --cta-2:#046684;
+  --accent:#B3132F; --accent-soft:#FDECEF;
+  --strip-bg:#06222E; --strip-ink:#F2FBFF; --strip-muted:#9FD3E6; --strip-spark:#FFFFFF;
+  --hero-a:#046684; --hero-b:#00A6CC; --hero-muted:#E1FAFE;
+  --deco-pine:#0088B8; --deco-pine-2:#00C2E8; --deco-wire:#046684;
+}

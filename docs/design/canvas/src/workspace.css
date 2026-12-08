@@ -1,0 +1,23 @@
+/* Review workspace around the phones (not part of the app design). */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.45 Manrope,system-ui,sans-serif;background:#e9edf1;color:#17202b;display:grid;grid-template:52px 1fr/250px 1fr 290px;overflow:hidden}
+header{grid-column:1/-1;display:flex;align-items:center;gap:16px;padding:0 14px;background:#111418;color:#fff;overflow-x:auto;white-space:nowrap}
+header b{font-size:14px}header .sp{flex:1}header label{font-size:11px;color:#aab4c0;margin-right:6px}
+.wseg{display:inline-flex;background:#232a33;border-radius:8px;padding:2px}.wseg button,header .wbtn{border:0;background:none;color:#cfd7e0;font:600 12px Manrope,system-ui;padding:6px 10px;border-radius:6px;cursor:pointer}.wseg button.on{background:#00C2E8;color:#111418}header .wbtn{background:#232a33}
+nav.side{overflow-y:auto;background:#fff;border-right:1px solid #d9dee5;padding:8px}
+nav.side h4{margin:12px 6px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#5b6778}nav.side h3{margin:8px 6px;font-size:14px}
+nav.side a{display:block;padding:5px 8px;border-radius:7px;cursor:pointer;color:inherit}nav.side a.on{background:#111418;color:#fff}nav.side a:hover:not(.on){background:#eef2f6}
+nav.side .later{color:#5b6778;padding:6px 8px;border:1px dashed #c6ced8;border-radius:8px;margin:6px 0}
+main.stage{overflow:auto;padding:22px;display:flex;flex-wrap:wrap;gap:26px;align-content:flex-start;justify-content:center}
+aside.insp{overflow-y:auto;background:#fff;border-left:1px solid #d9dee5;padding:14px}aside.insp h2{margin:0 0 6px;font-size:16px}aside.insp h5{margin:14px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#5b6778}aside.insp code{font-size:11px;background:#eef2f6;padding:1px 5px;border-radius:4px;word-break:break-all}aside.insp ul{padding-left:18px;margin:4px 0}
+figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:8px}figcaption{font-weight:700;font-size:12px;color:#3d4856}
+.device{background:#111418;padding:9px;border-radius:38px;box-shadow:0 18px 40px rgba(15,23,42,.18)}.device .ph{border-radius:30px}
+.scale{width:calc(var(--gw)*.55);height:calc(var(--gh)*.55)}.scale>.device{transform:scale(.55);transform-origin:top left;width:var(--gw)}
+.board{background:#fff;border-radius:16px;padding:22px;width:min(1000px,100%)}.board .ph{width:auto;height:auto;overflow:visible;background:none;display:block;border:0}
+.swatch{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.sw{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}.sw i{display:block;height:44px}.sw div{padding:6px 8px;font-size:11px;color:var(--ink)}
+.tiles{display:flex;flex-wrap:wrap;gap:12px}.tile{width:104px;min-height:92px;border:1px solid var(--line);border-radius:12px;background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:10px;color:var(--text-2);padding:8px;text-align:center}
+#audit{position:fixed;right:16px;bottom:16px;width:420px;max-height:70vh;overflow:auto;background:#fff;border:1px solid #c6ced8;border-radius:12px;padding:14px;box-shadow:0 20px 50px rgba(0,0,0,.25);z-index:99}
+html[data-shot] body{display:block;overflow:auto;background:#e9edf1}html[data-shot] header,html[data-shot] nav.side,html[data-shot] aside.insp,html[data-shot] figcaption{display:none}html[data-shot] main.stage{overflow:visible;padding:8px;justify-content:flex-start;gap:14px}
+html[data-tall] .ph{height:auto;min-height:var(--phh)}html[data-tall] .ph .body{overflow:visible}
+@media(max-width:1000px){body{grid-template:52px 1fr/190px 1fr}aside.insp{display:none}}

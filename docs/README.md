@@ -23,6 +23,8 @@ Docs mirror the code tree: `docs/<path>/README.md` documents `<path>/`.
 | [ecosystem/TESTING.md](ecosystem/TESTING.md) | test stacks, what new work must ship with, the first tests to write |
 | [ecosystem/VERIFY.md](ecosystem/VERIFY.md) | the post-build verification protocol and the full flow catalogue |
 | [ecosystem/DOCUMENTATION-STANDARD.md](ecosystem/DOCUMENTATION-STANDARD.md) | what docs exist, where, and the AI-agent file convention |
+| [ecosystem/AGENT-SKILLS.md](ecosystem/AGENT-SKILLS.md) | installed and rejected agent skills; what works in Antigravity |
+| [design/README.md](design/README.md) | the screen design canvas: tokens, icons, every screen, the Christmas theme |
 
 ## Analysis reports
 
