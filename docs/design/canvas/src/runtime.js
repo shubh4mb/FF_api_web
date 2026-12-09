@@ -6,7 +6,7 @@
     { id: 'customer', title: 'Customer app', groups: ['Foundations', 'Entry', 'Home & discovery', 'Product & stores', 'Cart & checkout', 'Orders', 'Account', 'Overlays & states'] },
     { id: 'merchant', title: 'Merchant web', later: true }, { id: 'rider', title: 'Delivery partner app', later: true }, { id: 'admin', title: 'Admin panel', later: true },
   ];
-  const THEMES = { default: 'Default', evergreen: 'Christmas · Evergreen', frost: 'Christmas · Frost' };
+  const THEMES = { default: 'Default', evergreen: 'Christmas · Evergreen', frost: 'Christmas · Frost', spruce: 'Christmas · Spruce' };
   const DEV = { compact: [360, 760], large: [412, 892] };
   const ui = { id: 'home', theme: 'default', device: 'compact', mode: 'screen', history: [] };
   const $ = (s) => document.querySelector(s);

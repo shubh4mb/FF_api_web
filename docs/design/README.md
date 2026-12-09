@@ -3,7 +3,7 @@
 **Last Updated:** 2026-12-08
 
 Open **[flashfits-design-canvas.html](flashfits-design-canvas.html)** in a browser. One local file: every customer-app
-screen, the color tokens, icons and artwork, and two Christmas directions. (Manrope loads from Google Fonts; offline it
+screen, the color tokens, icons and artwork, and three Christmas directions. (Manrope loads from Google Fonts; offline it
 falls back to the system font.) Local only: do not publish it anywhere.
 
 **Working rule:** design or change it here first → agree → then implement in the app → keep the canvas in step.
@@ -14,7 +14,7 @@ falls back to the system font.) Local only: do not publish it anywhere.
 |---|---|
 | Customer app | drawn: 60 entries (screens, states, sheets, 5 boards) |
 | Merchant web, rider app, admin | later, as new sections of this same canvas |
-| Christmas direction | **undecided**: Evergreen or Frost |
+| Christmas direction | **undecided**: Evergreen, Frost or Spruce |
 | App code | **not changed** by any of this |
 
 ## Read this before trusting a screen
@@ -30,7 +30,7 @@ falls back to the system font.) Local only: do not publish it anywhere.
 
 ```bash
 node docs/design/canvas/build.mjs                      # rebuild the HTML (run after any edit)
-docs/design/canvas/shot.sh home out.png compare        # screenshot: default | evergreen | frost | compare
+docs/design/canvas/shot.sh home out.png compare        # screenshot: default | evergreen | frost | spruce | compare
 docs/design/canvas/shot.sh board-icons out.png frost board
 ```
 
@@ -82,10 +82,11 @@ hook and the Try & Buy tab. Money, codes, errors and product photos stay undecor
 |---|---|
 | Evergreen | pine header, cranberry actions, gold lights. Unmistakably Christmas |
 | Frost | icy cyan header, midnight actions. Closer to the everyday brand and to the bundled Xmas app icon |
+| Spruce | brand cyan top bar fading into blue-spruce green; spruce CTAs, cyan Try & Buy button, cranberry only as a small accent. Keeps the app's blue identity while reading unmistakably as Christmas |
 
 ## Open decisions (at build time, not now)
 
-1. Evergreen or Frost.
+1. Evergreen, Frost or Spruce.
 2. Season start and end: admin-set dates with the default theme after expiry. Campaign `Collection` already has theme
    colors and `schedule.startDate/endDate`; see `../reports/server-driven-campaigns.md`.
 3. What ships as server data, what as an OTA update, what needs a store build. Facts today: 1.1.4 is on the Play Store;
