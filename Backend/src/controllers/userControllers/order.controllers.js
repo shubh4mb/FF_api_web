@@ -26,6 +26,7 @@ import AppConfig from "../../models/appConfig.model.js";
 import { generateReceiptPDF } from "../../utils/pdfGenerator.js";
 import { sendMerchantPaymentReceiptEmail } from "../../services/mail.service.js";
 import { createWarehouseTBOrder } from "./warehouseOrder.controllers.js";
+import { finalizeUpfrontPayment, reconcileWithRazorpay, describeFailure } from "../../helperFns/paymentFinalizer.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
 import {
@@ -458,25 +459,15 @@ export const createRazorpayOrder = async (req, res) => {
 
 
 // 2. Verify Payment & Confirm Order
+// The signature proves the payment; everything after it is the shared finalizer, which the webhook and
+// the status reconcile also call, so whichever arrives first wins and the rest are no-ops.
 export const verifyPayment = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
   try {
-    const {
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-      orderId, // internal pending order ID
-    } = req.body;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId } = req.body;
 
-    /* =======================
-       STEP 1: VERIFY SIGNATURE
-    ======================== */
-    const sign = `${razorpay_order_id}|${razorpay_payment_id}`;
     const expectedSign = crypto
       .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-      .update(sign)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest("hex");
 
     if (expectedSign !== razorpay_signature) {
@@ -484,148 +475,78 @@ export const verifyPayment = async (req, res) => {
         action: "PAYMENT_FAILED",
         message: `Upfront payment signature verification failed for Razorpay Order ID: ${razorpay_order_id}`,
         status: "failure",
-        details: { razorpay_order_id, razorpay_payment_id, razorpay_signature },
+        details: { razorpay_order_id, razorpay_payment_id },
         req,
       });
-      return res.status(400).json({
-        success: false,
-        message: "Invalid payment signature",
-      });
+      return res.status(400).json({ success: false, message: "Invalid payment signature" });
     }
 
-    /* =======================
-       STEP 2: FETCH ORDER
-    ======================== */
-    const order = await Order.findById(orderId).session(session);
-    const isWarehouseOrder = Boolean(
-      order?.fulfillmentSource === 'warehouse' ||
-      order?.warehouseId
-    );
-
-    if (!order || order.razorpayOrderId !== razorpay_order_id) {
-      return res.status(404).json({
-        success: false,
-        message: "Order not found",
-      });
+    const order = await Order.findById(orderId);
+    if (!order || order.razorpayOrderId !== razorpay_order_id || String(order.userId) !== String(req.user?.userId ?? order.userId)) {
+      return res.status(404).json({ success: false, message: "Order not found" });
     }
 
-    if (order.paymentStatus === "paid" || order.paymentStatus === "delivery_fee_paid") {
-      return res.status(200).json({
-        success: true,
-        message: "Payment already verified",
-        orderId: order._id,
-      });
+    const result = await finalizeUpfrontPayment({ orderId: order._id, paymentId: razorpay_payment_id, source: "client_verify" });
+    if (!result.finalized && result.reason === "cancelled") {
+      return res.status(409).json({ success: false, message: "This order was cancelled. Any amount charged will be refunded." });
     }
-
-    /* =======================
-       STEP 3: UPDATE ORDER — mark as placed (NOT yet confirmed_purchase)
-       Stock is only deducted after the trial when the customer confirms kept items
-    ======================== */
-    order.razorpayPaymentId = razorpay_payment_id;
-    order.paymentStatus = "delivery_fee_paid";
-    order.orderStatus = "placed";
-    await order.save({ session });
-
-    await logAuditEvent({
-      action: "PAYMENT_SUCCESS",
-      message: `Upfront payment verified successfully for order #${order._id.toString().slice(-5).toUpperCase()}. Razorpay Payment ID: ${razorpay_payment_id}`,
-      status: "success",
-      orderId: order._id,
-      userId: order.userId,
-      merchantId: order.merchantId || order.sourceMerchantId || order.warehouseId,
-      details: {
-        razorpay_order_id,
-        razorpay_payment_id,
-        orderStatus: order.orderStatus,
-        paymentStatus: order.paymentStatus,
-        isWarehouseOrder,
-      },
-      req,
-    });
-
-    /* =======================
-       STEP 4: REMOVE ONLY THIS ORDER'S MERCHANT / WAREHOUSE ITEMS FROM CART
-    ======================== */
-    const orderMerchantId = order.merchantId?.toString();
-    const orderWarehouseId = order.warehouseId?.toString();
-    const userCart = await Cart.findOne({ userId: order.userId }).session(session);
-    if (userCart) {
-      const matchesOrder = (i) => isWarehouseOrder
-        ? (i.source === 'warehouse' && (!orderWarehouseId || !i.warehouseId || i.warehouseId.toString() === orderWarehouseId))
-        : (i.source !== 'warehouse' && i.merchantId?.toString() === orderMerchantId);
-      const itemIdsToRemove = userCart.items.filter(matchesOrder).map(i => i._id);
-      if (itemIdsToRemove.length > 0) {
-        const remainingItems = userCart.items.filter(i => !matchesOrder(i));
-        if (remainingItems.length === 0) {
-          await Cart.updateOne(
-            { userId: order.userId },
-            { $pull: { items: { _id: { $in: itemIdsToRemove } } }, $set: { couponCode: null, selectedOffers: [] } },
-            { session }
-          );
-        } else {
-          await Cart.updateOne(
-            { userId: order.userId },
-            { $pull: { items: { _id: { $in: itemIdsToRemove } } } },
-            { session }
-          );
-        }
-      }
-    }
-
-    /* =======================
-       STEP 5: COMMIT TRANSACTION
-    ======================== */
-    await session.commitTransaction();
-    session.endSession();
-
-    /* =======================
-       STEP 6: NOTIFY MERCHANT / WAREHOUSE + CONFIRM PLACED
-    ======================== */
-    try {
-      const io = getIO();
-      const plainOrder = order.toObject ? order.toObject() : order;
-      if (isWarehouseOrder) {
-        notifyWarehouse(io, order.warehouseId, plainOrder);
-      } else {
-        notifyMerchant(io, order.merchantId, plainOrder);
-      }
-    } catch (socketErr) {
-      console.error("Socket notify error:", socketErr);
-    }
-
-    // 📱 Customer notification: "Order Placed" (selective milestone #1)
-    notifyOrderEvent("customer", "order_placed", {
-      userId: order.userId,
-      orderId: order._id,
-    });
-
-    // 📱 WhatsApp Admin Alert
-    sendOrderAlertToWhatsApp({ orderDoc: order, orderType: isWarehouseOrder ? 'warehouse' : 'try_and_buy' }).catch((err) =>
-      console.error('[WhatsApp Alert] Error on payment verification:', err.message)
-    );
-
 
     return res.status(200).json({
       success: true,
-      message: "Payment verified. Order placed — awaiting acceptance.",
+      message: result.finalized ? "Payment verified. Order placed — awaiting acceptance." : "Payment already verified",
       orderId: order._id,
     });
-
   } catch (error) {
-    await session.abortTransaction();
-    session.endSession();
     console.error("Verify Payment Error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Payment verification failed",
+    return res.status(500).json({ success: false, message: "Payment verification failed" });
+  }
+};
+
+/**
+ * GET /order/:orderId/payment-status
+ * What the app calls after it comes back from the payment screen (success, cancel, or app restart).
+ * Answers from our own state; if the order is still unpaid it asks Razorpay once (throttled), so a lost
+ * client callback and a late webhook both resolve here instead of showing the customer a false failure.
+ */
+const lastReconcileAt = new Map();
+export const getPaymentStatus = async (req, res) => {
+  try {
+    const order = await Order.findOne({ _id: req.params.orderId, userId: req.user.userId });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+
+    let current = order;
+    if (order.paymentStatus === "pending" && order.orderStatus === "pending") {
+      const last = lastReconcileAt.get(String(order._id)) || 0;
+      if (Date.now() - last > 3000) {
+        lastReconcileAt.set(String(order._id), Date.now());
+        if (lastReconcileAt.size > 5000) lastReconcileAt.clear();
+        const r = await reconcileWithRazorpay(order, "status_poll");
+        if (r?.finalized || r?.reason === "already_processed") current = await Order.findById(order._id);
+      }
+    }
+
+    const paid = ["delivery_fee_paid", "paid"].includes(current.paymentStatus);
+    return res.status(200).json({
+      orderId: current._id,
+      paid,
+      paymentStatus: current.paymentStatus,
+      orderStatus: current.orderStatus,
+      // "pending" means keep waiting; "failed" means the last attempt failed but the order can still be paid.
+      state: paid ? "paid" : current.orderStatus === "cancelled" ? "cancelled" : current.paymentFailure?.at ? "failed" : "pending",
+      failure: paid ? null : current.paymentFailure
+        ? { code: current.paymentFailure.code, description: current.paymentFailure.description, reason: current.paymentFailure.reason }
+        : null,
     });
+  } catch (error) {
+    console.error("getPaymentStatus error:", error);
+    return res.status(500).json({ message: "Could not read payment status" });
   }
 };
 
 // 3. Webhook Handler (Highly Recommended)
 // Updated secure webhook
 // Keep your existing webhook, just add condition for final payment
-export const razorpayWebhook = async (req, res) => {
+const razorpayWebhookInner = async (req, res) => {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   const signature = req.headers["x-razorpay-signature"];
 
@@ -657,11 +578,47 @@ export const razorpayWebhook = async (req, res) => {
 
   console.log(`[Webhook] Received event: ${event} for order: ${payment?.order_id}`);
 
-  if (event === "payment.captured" && payment) {
+  if (event === "payment.failed" && payment) {
+    // A failed attempt does not kill the Razorpay order: the customer can retry. Record why, so the app can
+    // say so, and leave expiry to the abandoned-order sweep.
+    const failed = await Order.findOneAndUpdate(
+      { razorpayOrderId: payment.order_id, paymentStatus: "pending" },
+      { $set: { paymentFailure: describeFailure(payment, "webhook") } }
+    );
+    await logAuditEvent({
+      action: "PAYMENT_FAILED",
+      message: `Razorpay payment failed (${payment.error_code || "unknown"}: ${payment.error_description || "no description"}) for Razorpay order ${payment.order_id}`,
+      status: "failure",
+      orderId: failed?._id,
+      userId: failed?.userId,
+      details: { paymentId: payment.id, method: payment.method, code: payment.error_code, reason: payment.error_reason, step: payment.error_step },
+      req,
+    });
+    return res.status(200).json({ status: "ok" });
+  }
+
+  if (event?.startsWith("refund.")) {
+    const refund = payload.refund?.entity;
+    await logAuditEvent({
+      action: event === "refund.failed" ? "REFUND_FAILED" : "REFUND_PROCESSED",
+      message: `Razorpay ${event} for payment ${refund?.payment_id} (₹${(refund?.amount || 0) / 100})`,
+      status: event === "refund.failed" ? "failure" : "success",
+      details: { refundId: refund?.id, paymentId: refund?.payment_id, amount: refund?.amount, status: refund?.status },
+      req,
+    });
+    return res.status(200).json({ status: "ok" });
+  }
+
+  if ((event === "payment.captured" || event === "order.paid") && payment) {
     const rzpOrderId = payment.order_id;
 
     // 1. Check if it's a Try & Buy Order
     const order = await Order.findOne({ razorpayOrderId: rzpOrderId });
+    if (order && !(order.finalBilling?.totalPayable > 0)) {
+      // Upfront payment: the same finalizer the app's verify call uses (idempotent, race-safe).
+      await finalizeUpfrontPayment({ orderId: order._id, paymentId: payment.id, source: "webhook" });
+      return res.status(200).json({ status: "ok" });
+    }
     if (order) {
       if (order.paymentStatus === "paid" || order.paymentStatus === "delivery_fee_paid" && !order.finalBilling?.totalPayable) {
         console.log(`[Webhook] Order ${order._id} already processed.`);
@@ -801,6 +758,16 @@ export const razorpayWebhook = async (req, res) => {
   }
 
   res.status(200).json({ status: "ok" });
+};
+
+// Anything thrown inside must make Razorpay retry (non-2xx), not silently drop the event.
+export const razorpayWebhook = async (req, res) => {
+  try {
+    return await razorpayWebhookInner(req, res);
+  } catch (err) {
+    console.error("[Webhook] handler error:", err);
+    return res.status(500).json({ message: "Webhook processing failed; retry" });
+  }
 };
 
 export const orderRequestForDeliveryBoy = async (req, res) => {

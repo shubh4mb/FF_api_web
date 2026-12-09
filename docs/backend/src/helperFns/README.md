@@ -22,7 +22,9 @@ things in the codebase to test. See [../../../ecosystem/TESTING.md](../../../eco
 |---|---|
 | `orderFns.js` | order creation, the rider matcher (`matchQueuedOrders`) |
 | `orderCancellationHelper.js` | cancellation, and refund only where money was actually taken |
-| `orderPendingSweep.js` | reclaims orders a merchant never accepted |
+| `orderPendingSweep.js` | cancels checkouts never paid after 30 min and releases their reserved stock; asks Razorpay first so a paid order is never cancelled |
+| `paymentFinalizer.js` | **the one way in** for "upfront payment succeeded": one atomic claim, then cart clear, merchant/warehouse notify, WhatsApp, ledger, audit. Called by `verifyPayment`, the Razorpay webhook, `GET /order/:id/payment-status` and the sweep, so whichever arrives first wins |
+| `paymentHelpers.js` | pure helpers for the above (`pickCapturedPayment`, `describeFailure`), unit-tested |
 | `riderTimeoutHelper.js` | the rider acceptance window |
 | `deliveryRiderFns.js` | rider state, availability |
 | `onlineSessionHelper.js` | rider online sessions, login hours (08:00–23:00 IST window) |

@@ -1,3 +1,4 @@
+import { finalizeUpfrontPayment } from '../../helperFns/paymentFinalizer.js';
 import Order from '../../models/order.model.js';
 import CourierOrder from '../../models/courierOrder.model.js';
 import ProductFlat from '../../models/productFlat.model.js';
@@ -680,9 +681,15 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
     .digest('hex');
 
   if (generatedSignature !== razorpaySignature) {
-    order.paymentStatus = 'failed';
-    await order.save();
+    // Do not touch the order: anyone who knows an order id could otherwise mark someone else's order failed.
     throw new ApiError(400, 'Payment verification failed');
+  }
+
+  if (!isCourier) {
+    // Try & Buy warehouse order: shared finalizer (atomic, also used by the webhook and the status reconcile).
+    const result = await finalizeUpfrontPayment({ orderId: order._id, paymentId: razorpayPaymentId, source: 'client_verify' });
+    if (!result.finalized && result.reason === 'cancelled') throw new ApiError(409, 'This order was cancelled. Any amount charged will be refunded.');
+    return res.status(200).json({ success: true, orderId: order._id, orderStatus: result.order?.orderStatus ?? 'placed' });
   }
 
   order.razorpayPaymentId = razorpayPaymentId;
