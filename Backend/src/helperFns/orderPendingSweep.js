@@ -1,5 +1,6 @@
 import Order from "../models/order.model.js";
 import ProductFlat from "../models/productFlat.model.js";
+import { revertOfferUsage } from "../services/offerEngine.js";
 
 /**
  * Sweeps abandoned orders stuck in "pending" status for more than 30 minutes,
@@ -35,6 +36,12 @@ export async function sweepAbandonedPendingOrders() {
       order.orderStatus = "cancelled";
       order.reason = "Payment session expired (abandoned checkout)";
       await order.save();
+
+      try {
+        await revertOfferUsage(order._id);
+      } catch (err) {
+        console.error(`[Order Sweep] Error reverting offer usage for order ${order._id}:`, err.message);
+      }
     }
 
     // Safety guard: ensure no variant has negative reservedStock

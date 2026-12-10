@@ -28,11 +28,13 @@ import { sendMerchantPaymentReceiptEmail } from "../../services/mail.service.js"
 import { createWarehouseTBOrder } from "./warehouseOrder.controllers.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
+import { sendOrderAlertToTelegram } from "../../services/telegramBot.service.js";
 import {
   applyItemSelectionsOnOrder,
   syncCouponOnOrder,
   recalculateOrderBilling,
 } from "../../helperFns/postTrialOrderHelper.js";
+import { sanitizeOrderForCustomer } from "../../helperFns/riderOrderFlowHelper.js";
 
 
 export const createRazorpayOrder = async (req, res) => {
@@ -408,6 +410,9 @@ export const createRazorpayOrder = async (req, res) => {
     sendOrderAlertToWhatsApp({ orderDoc: pendingOrder, orderType: 'try_and_buy' }).catch((err) =>
       console.error('[WhatsApp Alert] Error on free order:', err.message)
     );
+    sendOrderAlertToTelegram({ orderDoc: pendingOrder, orderType: 'try_and_buy' }).catch((err) =>
+      console.error('[Telegram Alert] Error on free order:', err.message)
+    );
   }
 
 
@@ -603,6 +608,9 @@ export const verifyPayment = async (req, res) => {
     sendOrderAlertToWhatsApp({ orderDoc: order, orderType: isWarehouseOrder ? 'warehouse' : 'try_and_buy' }).catch((err) =>
       console.error('[WhatsApp Alert] Error on payment verification:', err.message)
     );
+    sendOrderAlertToTelegram({ orderDoc: order, orderType: isWarehouseOrder ? 'warehouse' : 'try_and_buy' }).catch((err) =>
+      console.error('[Telegram Alert] Error on payment verification:', err.message)
+    );
 
 
     return res.status(200).json({
@@ -691,6 +699,9 @@ export const razorpayWebhook = async (req, res) => {
         sendOrderAlertToWhatsApp({ orderDoc: order, orderType: isWh ? 'warehouse' : 'try_and_buy' }).catch((err) =>
           console.error('[WhatsApp Alert] Webhook error:', err.message)
         );
+        sendOrderAlertToTelegram({ orderDoc: order, orderType: isWh ? 'warehouse' : 'try_and_buy' }).catch((err) =>
+          console.error('[Telegram Alert] Webhook error:', err.message)
+        );
       }
 
       await order.save();
@@ -729,6 +740,9 @@ export const razorpayWebhook = async (req, res) => {
 
       sendOrderAlertToWhatsApp({ orderDoc: courierOrder, orderType: 'courier' }).catch((err) =>
         console.error('[WhatsApp Alert] Courier webhook error:', err.message)
+      );
+      sendOrderAlertToTelegram({ orderDoc: courierOrder, orderType: 'courier' }).catch((err) =>
+        console.error('[Telegram Alert] Courier webhook error:', err.message)
       );
 
       
@@ -1228,7 +1242,7 @@ export const updateOrderCoupon = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: removeCoupon ? "Coupon removed from order" : "Coupon applied to order",
-      order,
+      order: sanitizeOrderForCustomer(order),
       finalBilling: order.finalBilling,
       breakdown: billing,
     });
@@ -1307,7 +1321,7 @@ export const getOrderById = async (req, res) => {
       };
     }
 
-    return res.status(200).json({ order });
+    return res.status(200).json({ order: sanitizeOrderForCustomer(order) });
   } catch (error) {
     console.error("Error in getOrderById:", error);
     return res.status(500).json({ message: "Internal server error" });

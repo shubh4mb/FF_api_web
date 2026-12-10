@@ -82,6 +82,63 @@ export function hasCustomerMadeSelection(order) {
 }
 
 /**
+ * Determine whether the current order state holds a customer-facing OTP.
+ * Customer only needs an OTP for:
+ *  1) Package Handover when the rider has arrived at the doorstep (`in_transit` + `at_delivery`)
+ *  2) Trial Completion after the customer confirms Keep/Return (`selection_made` before `trialPhaseEnd`)
+ * Store pickup (`packed`) and merchant return (`at_merchant_return`) OTPs must NEVER be exposed to the customer.
+ *
+ * @param {object} order
+ * @returns {boolean}
+ */
+export function isCustomerOtpStage(order) {
+  if (!order) return false;
+  if (TERMINAL_CANCELLED_STATUSES.has(order.orderStatus) || order.deliveryRiderStatus === "cancelled") {
+    return false;
+  }
+  if (order.orderStatus === "in_transit" && order.deliveryRiderStatus === "at_delivery") {
+    return true;
+  }
+  if (order.orderStatus === "selection_made" && !hasTrialEnded(order)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Determine whether the current order state holds a merchant/warehouse-facing OTP
+ * (Store Pickup OTP at `packed` or Merchant Return OTP at `at_merchant_return` / `return_in_progress`).
+ *
+ * @param {object} order
+ * @returns {boolean}
+ */
+export function isMerchantOtpStage(order) {
+  if (!order) return false;
+  if (TERMINAL_CANCELLED_STATUSES.has(order.orderStatus) || order.deliveryRiderStatus === "cancelled") {
+    return false;
+  }
+  return (
+    order.orderStatus === "packed" ||
+    order.deliveryRiderStatus === "at_merchant_return" ||
+    order.orderStatus === "return_in_progress"
+  );
+}
+
+/**
+ * Strip non-customer OTPs before sending order documents back to customer clients.
+ * @param {object} order
+ * @returns {object | null}
+ */
+export function sanitizeOrderForCustomer(order) {
+  if (!order) return null;
+  const plain = typeof order.toObject === "function" ? order.toObject() : { ...order };
+  if (!isCustomerOtpStage(plain)) {
+    plain.otp = null;
+  }
+  return plain;
+}
+
+/**
  * Strip sensitive OTP before sending order documents back to rider clients.
  * @param {object} order
  * @returns {object | null}

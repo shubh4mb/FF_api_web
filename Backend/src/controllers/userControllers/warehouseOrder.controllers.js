@@ -19,7 +19,9 @@ import { notifyWarehouse } from '../../sockets/warehouseOrder.socket.js';
 import { isBackendInTestMode } from '../../helperFns/testModeHelper.js';
 import { LIVE_WAREHOUSE_QUERY } from '../../helperFns/nearbyStoreHelper.js';
 import { sendOrderAlertToWhatsApp } from '../../services/whatsapp.service.js';
+import { sendOrderAlertToTelegram } from '../../services/telegramBot.service.js';
 import { findBestOffers, recordOfferUsage } from '../../services/offerEngine.js';
+import { sanitizeOrderForCustomer } from '../../helperFns/riderOrderFlowHelper.js';
 
 
 /**
@@ -401,6 +403,9 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
   sendOrderAlertToWhatsApp({ orderDoc: pendingOrder, orderType: 'warehouse' }).catch((err) =>
     console.error('[WhatsApp Alert] Warehouse TB error:', err.message)
   );
+  sendOrderAlertToTelegram({ orderDoc: pendingOrder, orderType: 'warehouse' }).catch((err) =>
+    console.error('[Telegram Alert] Warehouse TB error:', err.message)
+  );
 
 
   return res.status(201).json({
@@ -640,6 +645,9 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     sendOrderAlertToWhatsApp({ orderDoc: order, orderType: 'warehouse_courier' }).catch((err) =>
       console.error('[WhatsApp Alert] Warehouse courier error:', err.message)
     );
+    sendOrderAlertToTelegram({ orderDoc: order, orderType: 'warehouse_courier' }).catch((err) =>
+      console.error('[Telegram Alert] Warehouse courier error:', err.message)
+    );
   }
 
 
@@ -735,6 +743,12 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
   }).catch((err) =>
     console.error('[WhatsApp Alert] Warehouse payment verify error:', err.message)
   );
+  sendOrderAlertToTelegram({
+    orderDoc: order,
+    orderType: isCourier ? 'warehouse_courier' : 'warehouse',
+  }).catch((err) =>
+    console.error('[Telegram Alert] Warehouse payment verify error:', err.message)
+  );
 
 
   return res.status(200).json({ success: true, orderId: order._id, orderStatus: order.orderStatus });
@@ -799,5 +813,5 @@ export const getWarehouseOrderDetail = asyncHandler(async (req, res) => {
 
   if (!order) throw new ApiError(404, 'Order not found');
 
-  return res.status(200).json({ order });
+  return res.status(200).json({ order: sanitizeOrderForCustomer(order) });
 });

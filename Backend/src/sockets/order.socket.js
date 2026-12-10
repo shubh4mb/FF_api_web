@@ -1,3 +1,5 @@
+import { isCustomerOtpStage, isMerchantOtpStage } from "../helperFns/riderOrderFlowHelper.js";
+
 export const registerOrderSockets = (io, socket) => {
   socket.on("joinOrderRoom", (orderId) => {
     if (!orderId) return;
@@ -26,15 +28,16 @@ export const emitOrderUpdate = async (io, orderId, order) => {
   const cleanId = rawId.replace(/^["']|["']$/g, '').trim();
   const dbId = order._id ? String(order._id) : cleanId;
 
-  // Project relevant fields for real-time synchronization
-  const payload = {
+  // Base payload for shared rooms and rider rooms NEVER includes `otp`
+  // so store/merchant OTPs never leak to customers or riders, and shared room
+  // emissions never overwrite customer-specific OTP payloads.
+  const basePayload = {
     _id: order._id,
     orderStatus: order.orderStatus,
     deliveryRiderStatus: order.deliveryRiderStatus,
     customerDeliveryStatus: order.customerDeliveryStatus,
     paymentStatus: order.paymentStatus,
     paymentMethod: order.paymentMethod,
-    otp: order.otp,
     items: order.items,
     totalAmount: order.totalAmount,
     finalBilling: order.finalBilling,
@@ -74,6 +77,18 @@ export const emitOrderUpdate = async (io, orderId, order) => {
     unavailableItemsCount: order.unavailableItemsCount || 0,
   };
 
+  const warehouseId = order.warehouseId?._id ? order.warehouseId._id.toString() : order.warehouseId?.toString();
+  const isWarehouseOrder = Boolean(
+    order.fulfillmentSource === 'warehouse' ||
+    order.fulfillmentType === 'warehouse' ||
+    order.source === 'warehouse' ||
+    warehouseId
+  );
+
+  const merchantOtpPayload = isMerchantOtpStage(order)
+    ? { ...basePayload, otp: order.otp }
+    : { ...basePayload, otp: null };
+
   // Always emit to brand / store merchant room(s)
   const merchantRoomIds = new Set();
   const primaryMerchantId = order.merchantId?._id ? order.merchantId._id.toString() : order.merchantId?.toString();
@@ -83,52 +98,51 @@ export const emitOrderUpdate = async (io, orderId, order) => {
     if (idStr) merchantRoomIds.add(idStr);
   }
   for (const mId of merchantRoomIds) {
-    io.to(`merchant:${mId}`).emit("orderUpdate", payload);
+    // Brand merchants on warehouse orders are read-only and must not receive pickup/return OTPs
+    io.to(`merchant:${mId}`).emit("orderUpdate", isWarehouseOrder ? basePayload : merchantOtpPayload);
   }
 
   // Always emit to warehouse room if warehouse-fulfilled order
-  const warehouseId = order.warehouseId?._id ? order.warehouseId._id.toString() : order.warehouseId?.toString();
-  const isWarehouseOrder = Boolean(
-    order.fulfillmentSource === 'warehouse' ||
-    order.fulfillmentType === 'warehouse' ||
-    order.source === 'warehouse' ||
-    warehouseId
-  );
   if (warehouseId && isWarehouseOrder) {
-    io.to(`warehouse:${warehouseId}`).emit("orderUpdate", payload);
-    io.to(`warehouse:${warehouseId}`).emit("warehouseOrderUpdate", payload);
+    io.to(`warehouse:${warehouseId}`).emit("orderUpdate", merchantOtpPayload);
+    io.to(`warehouse:${warehouseId}`).emit("warehouseOrderUpdate", merchantOtpPayload);
   }
 
-  // Always emit to user room so customer app receives real-time status transitions
+  // Always emit to user room with ONLY customer-visible OTP stages
+  const customerPayload = {
+    ...basePayload,
+    otp: isCustomerOtpStage(order) ? order.otp : null,
+  };
   const userId = order.userId?._id ? order.userId._id.toString() : order.userId?.toString();
   if (userId) {
     const cleanUserId = String(userId).replace(/^["']|["']$/g, '').trim();
-    io.to(`user:${cleanUserId}`).emit("orderUpdate", payload);
+    io.to(`user:${cleanUserId}`).emit("orderUpdate", customerPayload);
     if (cleanUserId) {
-      io.to(cleanUserId).emit("orderUpdate", payload);
+      io.to(cleanUserId).emit("orderUpdate", customerPayload);
     }
   }
 
-  // Emit to all matching order rooms (clean ID, raw ID, DB ID)
-  io.to(cleanId).emit("orderUpdate", payload);
+  // Emit sanitized basePayload (no `otp` key) to shared order rooms
+  io.to(cleanId).emit("orderUpdate", basePayload);
   if (rawId !== cleanId) {
-    io.to(rawId).emit("orderUpdate", payload);
+    io.to(rawId).emit("orderUpdate", basePayload);
   }
   if (dbId !== cleanId && dbId !== rawId) {
-    io.to(dbId).emit("orderUpdate", payload);
+    io.to(dbId).emit("orderUpdate", basePayload);
   }
 
-  // Always emit to assigned rider room so rider stays synced even if order room join lagged
+  // Always emit to assigned rider room (no `otp` key)
   const riderId = order.deliveryRiderId?._id ? order.deliveryRiderId._id.toString() : order.deliveryRiderId?.toString();
   if (riderId) {
     const cleanRiderId = String(riderId).replace(/^["']|["']$/g, '').trim();
-    io.to(`rider:${cleanRiderId}`).emit("orderUpdate", payload);
-    io.to(`riderSocket:${cleanRiderId}`).emit("orderUpdate", payload);
+    io.to(`rider:${cleanRiderId}`).emit("orderUpdate", basePayload);
+    io.to(`riderSocket:${cleanRiderId}`).emit("orderUpdate", basePayload);
   }
 
   // Always emit to admin room
-  io.to("admin:orders").emit("orderUpdate", payload);
-  io.to("admin").emit("orderUpdate", payload);
+  const adminPayload = { ...basePayload, otp: order.otp ?? null };
+  io.to("admin:orders").emit("orderUpdate", adminPayload);
+  io.to("admin").emit("orderUpdate", adminPayload);
 
   console.log(`[Socket] Emitted orderUpdate for order ${cleanId} (status: ${order.orderStatus}, riderStatus: ${order.deliveryRiderStatus})`);
 };

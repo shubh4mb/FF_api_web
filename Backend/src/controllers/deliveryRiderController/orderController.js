@@ -356,9 +356,8 @@ export const handOutProducts = async (req, res) => {
     order.trialPhaseStart = new Date(); // Set start time to current time
     order.trialPhaseEnd = null; // Reset end time
     order.trialPhaseDuration = 10; // 10-minute free trial window
-    //generate 4 digit otp
-    const newOtp = Math.floor(1000 + Math.random() * 9000);
-    order.otp = newOtp;
+    // Clear Handover OTP; Trial Completion OTP will be generated only after customer confirms Keep/Return
+    order.otp = null;
     await order.save();
 
     // Emit orderUpdate event
@@ -426,6 +425,12 @@ export const endTrialPhase = async (req, res) => {
     ) {
       return res.status(400).json({
         message: "Please verify Customer Handover OTP to start the trial before ending it."
+      });
+    }
+
+    if (!hasCustomerMadeSelection(order)) {
+      return res.status(400).json({
+        message: "Waiting for customer to select Keep/Return items before concluding the trial."
       });
     }
 

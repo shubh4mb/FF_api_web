@@ -341,23 +341,37 @@ export const registerDeliveryRiderSockets = (io, socket) => {
     const meta = await getRiderMeta(riderId);
     if (!meta) return;
 
+    // Ignore stale disconnect from an older socket after rider already reconnected
+    if (meta.socketId && meta.socketId !== socket.id) {
+      console.log(`Ignoring stale disconnect for rider ${riderId} (old socket ${socket.id}, active ${meta.socketId})`);
+      return;
+    }
+
     const zoneId = meta.zoneId || 'global';
     const keepOrder = meta.assignedOrderId || "";
 
     // ── Phone-death fast re-queue ──
-    // If rider disconnects with an order that was ONLY assigned (not accepted),
+    // If rider disconnects with an unaccepted order offer (still in the 2-min decision window),
     // immediately free the rider and re-queue the order to the next rider.
+    // Never revoke an order that the rider has already accepted (deliveryRiderId set / status "assigned"+).
     if (keepOrder) {
       try {
         const order = await Order.findById(keepOrder);
+        const pendingOffer = await PendingOrder.findOne({
+          orderId: keepOrder.toString(),
+          assignedRider: riderId.toString(),
+          status: "assigned",
+        });
 
-        if (
+        const isUnacceptedOffer =
           order &&
-          order.deliveryRiderId?.toString() === riderId &&
-          order.deliveryRiderStatus === "assigned"
-        ) {
+          !order.deliveryRiderId &&
+          ["queued", "unassigned"].includes(order.deliveryRiderStatus) &&
+          Boolean(pendingOffer);
+
+        if (isUnacceptedOffer) {
           // Rider disconnected BEFORE accepting — immediate re-queue
-          console.log(`📱💀 Rider ${riderId} disconnected with unaccepted order ${keepOrder}`);
+          console.log(`📱💀 Rider ${riderId} disconnected with unaccepted order offer ${keepOrder}`);
 
           // 1. Free the rider completely
           await setRiderMeta(riderId, zoneId, {
