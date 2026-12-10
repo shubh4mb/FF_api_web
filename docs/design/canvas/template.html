@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlashFits Design Canvas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/*@@CSS@@*/
+</style>
+</head>
+<body>
+<header>
+  <b>FlashFits design canvas</b>
+  <span><label>Theme</label><span class="wseg"><button data-ui="theme:default">Default</button><button data-ui="theme:evergreen">Evergreen</button><button data-ui="theme:frost">Frost</button><button data-ui="theme:compare">Compare</button></span></span>
+  <span><label>View</label><span class="wseg"><button data-ui="mode:screen">Screen</button><button data-ui="mode:gallery">Group gallery</button></span></span>
+  <span><label>Device</label><span class="wseg"><button data-ui="device:compact">360</button><button data-ui="device:large">412</button></span></span>
+  <button class="wbtn" id="runAudit">Audit</button>
+  <span class="sp"></span><span style="font-size:11px;color:#aab4c0">Demo data · screens are redrawn in HTML, not rendered from app code</span>
+</header>
+<nav class="side"></nav>
+<main class="stage"></main>
+<aside class="insp"></aside>
+<script>
+window.FF = window.FF || {};
+/*@@JS@@*/
+FF.start();
+</script>
+</body>
+</html>
