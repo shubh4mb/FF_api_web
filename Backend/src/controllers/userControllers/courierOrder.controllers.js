@@ -825,7 +825,13 @@ export const getUserCourierOrders = async (req, res) => {
   const userId = req.user.userId;
 
   try {
-    const orders = await CourierOrder.find({ userId })
+    const orders = await CourierOrder.find({
+      userId,
+      $or: [
+        { paymentStatus: { $ne: 'pending' } },
+        { paymentMethod: 'cod' },
+      ],
+    })
       .sort({ createdAt: -1 })
       .lean();
 
