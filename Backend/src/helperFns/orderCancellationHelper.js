@@ -12,6 +12,7 @@ import { notifyMerchant } from '../sockets/merchant.socket.js';
 import { setRiderMeta, getRiderMeta, geoAdd } from './deliveryRiderFns.js';
 import { clearRiderTimeout } from './riderTimeoutHelper.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
+import { revertOfferUsage } from '../services/offerEngine.js';
 
 /**
  * Universal order cancellation and resource cleanup pipeline.
@@ -102,12 +103,26 @@ export const cancelAndCleanupOrder = async ({
       }
     }
 
+    // 4b. Revert Offer Usage so cancelled orders do not consume per-user or global offer limits
+    try {
+      await revertOfferUsage(order._id, { session });
+    } catch (offerRevertErr) {
+      console.error('Error reverting offer usage during order cancellation:', offerRevertErr);
+    }
+
     // 5. Refund Upfront Fees to Customer Wallet
+    // In Try & Buy, upfront fee is ₹0 (order placed with razorpayOrderId='free_...' and no razorpayPaymentId).
+    // Later, createFinalPaymentRazorpayOrder may overwrite razorpayOrderId before payment completes;
+    // require an actual paid razorpayPaymentId when paymentStatus is 'delivery_fee_paid' so unpaid orders never get phantom refunds.
     const isFreeOrder = order.razorpayOrderId && order.razorpayOrderId.startsWith('free_');
+    const hasVerifiedOnlinePayment =
+      Boolean(order.razorpayPaymentId) &&
+      !String(order.razorpayPaymentId).startsWith('zero_due_') &&
+      !String(order.razorpayPaymentId).startsWith('cod_');
     const isRefundable =
       !isFreeOrder &&
-      (order.paymentStatus === 'delivery_fee_paid' ||
-       order.paymentStatus === 'paid');
+      (order.paymentStatus === 'paid' ||
+        (order.paymentStatus === 'delivery_fee_paid' && hasVerifiedOnlinePayment));
 
     const refundAmount =
       (order.deliveryCharge || 0) +

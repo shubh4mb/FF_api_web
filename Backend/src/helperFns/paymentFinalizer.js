@@ -18,6 +18,7 @@ import { notifyMerchant } from "../sockets/merchant.socket.js";
 import { notifyWarehouse } from "../sockets/warehouseOrder.socket.js";
 import { notifyOrderEvent } from "./notificationHelper.js";
 import { sendOrderAlertToWhatsApp } from "../services/whatsapp.service.js";
+import { sendOrderAlertToTelegram } from "../services/telegramBot.service.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 import { generateColorVariantId } from "../utils/variantAdapter.js";
 import { recordOfferUsage } from "../services/offerEngine.js";
@@ -119,6 +120,9 @@ export async function finalizeUpfrontPayment({ orderId, paymentId, source }) {
   notifyOrderEvent("customer", "order_placed", { userId: order.userId, orderId: order._id });
   sendOrderAlertToWhatsApp({ orderDoc: order, orderType: wh ? "warehouse" : "try_and_buy" }).catch((e) =>
     console.error("[WhatsApp Alert] finalizePayment:", e.message)
+  );
+  sendOrderAlertToTelegram({ orderDoc: order, orderType: wh ? "warehouse" : "try_and_buy" }).catch((e) =>
+    console.error("[Telegram Alert] finalizePayment:", e.message)
   );
 
   if (wh && order.deliveryCharge > 0) {
@@ -292,6 +296,9 @@ export async function finalizeCourierPayment({ razorpayOrderId, paymentId, userI
 
     sendOrderAlertToWhatsApp({ orderDoc: order, orderType: wh ? "warehouse_courier" : "courier" }).catch((e) =>
       console.error("[WhatsApp Alert] finalizeCourierPayment:", e.message)
+    );
+    sendOrderAlertToTelegram({ orderDoc: order, orderType: wh ? "warehouse_courier" : "courier" }).catch((e) =>
+      console.error("[Telegram Alert] finalizeCourierPayment:", e.message)
     );
 
     if (!wh) {

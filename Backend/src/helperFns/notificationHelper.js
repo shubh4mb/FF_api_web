@@ -13,6 +13,7 @@ import { Expo } from "expo-server-sdk";
 import User from "../models/user.model.js";
 import DeliveryRider from "../models/deliveryRider.model.js";
 import Merchant from "../models/merchant.model.js";
+import { sendTelegramAdminMessage } from "../services/telegramBot.service.js";
 
 const expo = new Expo();
 
@@ -215,6 +216,10 @@ export async function notifyAdmin({ type = "admin_notification", title, body, da
             data,
             createdAt: notification.createdAt,
         });
+
+        sendTelegramAdminMessage(`🔔 *${title}*\n${body}`).catch((err) =>
+            console.error("Telegram admin alert error:", err.message)
+        );
 
         return notification;
     } catch (err) {

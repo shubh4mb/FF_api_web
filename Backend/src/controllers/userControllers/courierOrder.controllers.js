@@ -7,12 +7,13 @@ import { generateColorVariantId } from "../../utils/variantAdapter.js";
 import mongoose from "mongoose";
 import crypto from "crypto";
 import razorpay from "../../config/RazorPay.js";
-import { findBestOffers, recordOfferUsage, getApplicableAmount } from '../../services/offerEngine.js';
+import { findBestOffers, recordOfferUsage, revertOfferUsage, getApplicableAmount } from '../../services/offerEngine.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { logAuditEvent } from "../../utils/auditLogger.js";
 import AppConfig from "../../models/appConfig.model.js";
 import { isBackendInTestMode } from "../../helperFns/testModeHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
+import { sendOrderAlertToTelegram } from "../../services/telegramBot.service.js";
 import { getIO } from "../../config/socket.js";
 import { notifyMerchant } from "../../sockets/merchant.socket.js";
 import {
@@ -672,6 +673,9 @@ export const initiateCourierCheckout = async (req, res) => {
         sendOrderAlertToWhatsApp({ orderDoc: order, orderType: 'courier' }).catch((err) =>
           console.error('[WhatsApp Alert] Free courier order error:', err.message)
         );
+        sendOrderAlertToTelegram({ orderDoc: order, orderType: 'courier' }).catch((err) =>
+          console.error('[Telegram Alert] Free courier order error:', err.message)
+        );
 
         import("../../helperFns/invoiceHelper.js")
           .then(({ sendOrderInvoiceEmail }) => sendOrderInvoiceEmail(order, { orderType: "courier" }))
@@ -1038,6 +1042,12 @@ export const cancelCourierOrder = async (req, res) => {
     order.orderStatus = 'cancelled';
     order.customerDeliveryStatus = 'cancelled';
     await order.save();
+
+    try {
+      await revertOfferUsage(order._id);
+    } catch (offerRevertErr) {
+      console.error('Error reverting offer usage during courier order cancellation:', offerRevertErr);
+    }
 
     await logAuditEvent({
       action: "COURIER_ORDER_CANCELLED",

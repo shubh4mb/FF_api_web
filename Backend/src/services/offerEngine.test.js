@@ -9,6 +9,7 @@ import {
   getApplicableAmount,
   validateOfferEligibility,
   recordOfferUsage,
+  revertOfferUsage,
 } from './offerEngine.js';
 
 describe('offerEngine pure calculations', () => {
@@ -134,6 +135,76 @@ describe('recordOfferUsage idempotency', () => {
       OfferUsage.findOne = origFindOne;
       OfferUsage.create = origCreate;
       Offer.findByIdAndUpdate = origUpdate;
+    }
+  });
+});
+
+describe('revertOfferUsage on cancellation', () => {
+  it('deletes OfferUsage records for the cancelled order and decrements Offer.currentUsage', async () => {
+    const origFind = OfferUsage.find;
+    const origDeleteMany = OfferUsage.deleteMany;
+    const origUpdateOne = Offer.updateOne;
+
+    const orderId = new mongoose.Types.ObjectId();
+    const offerId1 = new mongoose.Types.ObjectId();
+    const offerId2 = new mongoose.Types.ObjectId();
+
+    let deletedFilter = null;
+    const decrementedOffers = [];
+
+    OfferUsage.find = (filter) => ({
+      session: () => ({
+        lean: async () => (filter.orderId === orderId ? [{ offerId: offerId1 }, { offerId: offerId2 }] : []),
+      }),
+    });
+    OfferUsage.deleteMany = (filter) => ({
+      session: async () => {
+        deletedFilter = filter;
+        return { deletedCount: 2 };
+      },
+    });
+    Offer.updateOne = (filter, update) => ({
+      session: async () => {
+        decrementedOffers.push({ filter, update });
+        return { modifiedCount: 1 };
+      },
+    });
+
+    try {
+      const result = await revertOfferUsage(orderId);
+      assert.equal(result.revertedCount, 2);
+      assert.deepEqual(deletedFilter, { orderId });
+      assert.equal(decrementedOffers.length, 2);
+      assert.deepEqual(decrementedOffers[0].update, { $inc: { currentUsage: -1 } });
+    } finally {
+      OfferUsage.find = origFind;
+      OfferUsage.deleteMany = origDeleteMany;
+      Offer.updateOne = origUpdateOne;
+    }
+  });
+
+  it('is a no-op when no OfferUsage records exist for the order', async () => {
+    const origFind = OfferUsage.find;
+    const origDeleteMany = OfferUsage.deleteMany;
+    let deleteCalled = false;
+
+    OfferUsage.find = () => ({
+      session: () => ({
+        lean: async () => [],
+      }),
+    });
+    OfferUsage.deleteMany = () => {
+      deleteCalled = true;
+      return { session: async () => ({ deletedCount: 0 }) };
+    };
+
+    try {
+      const result = await revertOfferUsage(new mongoose.Types.ObjectId());
+      assert.equal(result.revertedCount, 0);
+      assert.equal(deleteCalled, false);
+    } finally {
+      OfferUsage.find = origFind;
+      OfferUsage.deleteMany = origDeleteMany;
     }
   });
 });

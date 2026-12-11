@@ -40,7 +40,7 @@ export function calculateFinalBilling({
     i => i.status !== "out_of_stock" && (i.tryStatus === "returned" || i.tryStatus === "return")
   ).length;
   const availableItemsCount = orderItems.filter(i => i.status !== "out_of_stock").length;
-  const allItemsKept = returnedItemsCount === 0 && availableItemsCount > 0;
+  const allItemsKept = acceptedItems.length > 0 && returnedItemsCount === 0 && availableItemsCount > 0;
 
   // Deduction only if all items are kept (or if return charge is free)
   const returnChargeDeduction = allItemsKept ? actualReturnCharge : 0;

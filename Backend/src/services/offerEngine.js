@@ -627,3 +627,26 @@ export const recordOfferUsage = async (userId, offerId, orderId, orderModel, dis
 
   return usage;
 };
+
+// ────────────────────────────────────────
+// Revert offer usage when an order is cancelled or rejected (idempotent)
+// ────────────────────────────────────────
+export const revertOfferUsage = async (orderId, { session = null } = {}) => {
+  if (!orderId) return { revertedCount: 0 };
+
+  const usages = await OfferUsage.find({ orderId }).session(session).lean();
+  if (!usages || usages.length === 0) return { revertedCount: 0 };
+
+  await OfferUsage.deleteMany({ orderId }).session(session);
+
+  for (const usage of usages) {
+    if (usage.offerId) {
+      await Offer.updateOne(
+        { _id: usage.offerId, currentUsage: { $gt: 0 } },
+        { $inc: { currentUsage: -1 } }
+      ).session(session);
+    }
+  }
+
+  return { revertedCount: usages.length };
+};

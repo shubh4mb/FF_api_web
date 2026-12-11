@@ -37,11 +37,13 @@ import {
 } from "../../helperFns/paymentFinalizer.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
+import { sendOrderAlertToTelegram } from "../../services/telegramBot.service.js";
 import {
   applyItemSelectionsOnOrder,
   syncCouponOnOrder,
   recalculateOrderBilling,
 } from "../../helperFns/postTrialOrderHelper.js";
+import { sanitizeOrderForCustomer } from "../../helperFns/riderOrderFlowHelper.js";
 
 
 export const createRazorpayOrder = async (req, res) => {
@@ -416,6 +418,9 @@ export const createRazorpayOrder = async (req, res) => {
     // 📱 WhatsApp Admin Alert
     sendOrderAlertToWhatsApp({ orderDoc: pendingOrder, orderType: 'try_and_buy' }).catch((err) =>
       console.error('[WhatsApp Alert] Error on free order:', err.message)
+    );
+    sendOrderAlertToTelegram({ orderDoc: pendingOrder, orderType: 'try_and_buy' }).catch((err) =>
+      console.error('[Telegram Alert] Error on free order:', err.message)
     );
   }
 
@@ -1132,7 +1137,7 @@ export const updateOrderCoupon = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: removeCoupon ? "Coupon removed from order" : "Coupon applied to order",
-      order,
+      order: sanitizeOrderForCustomer(order),
       finalBilling: order.finalBilling,
       breakdown: billing,
     });
@@ -1211,7 +1216,7 @@ export const getOrderById = async (req, res) => {
       };
     }
 
-    return res.status(200).json({ order });
+    return res.status(200).json({ order: sanitizeOrderForCustomer(order) });
   } catch (error) {
     console.error("Error in getOrderById:", error);
     return res.status(500).json({ message: "Internal server error" });

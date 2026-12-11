@@ -1,8 +1,11 @@
 import { Telegraf, Markup } from 'telegraf';
 import mongoose from 'mongoose';
 import Merchant from '../models/merchant.model.js';
+import Order from '../models/order.model.js';
+import CourierOrder from '../models/courierOrder.model.js';
 import { createProductAi } from '../controllers/merchantController/product.controllers.js';
 import { redis } from '../config/redisConfig.js';
+import { formatOrderAlertMessage } from './whatsapp.service.js';
 
 // In-memory session cache: chatId -> { merchantId, shopName }
 const userMerchantSessions = new Map();
@@ -411,6 +414,22 @@ export async function initTelegramBot() {
       }
     });
 
+    // --- Command: /chatid ---
+    bot.command('chatid', async (ctx) => {
+      try {
+        const chatId = ctx.chat?.id;
+        const chatType = ctx.chat?.type || 'unknown';
+        await ctx.reply(
+          `🆔 *Chat ID:* \`${chatId}\`\n` +
+            `📌 *Type:* ${chatType}\n\n` +
+            `Add this to \`ADMIN_TELEGRAM_CHAT_IDS\` in your \`.env\` to receive admin alerts here.`,
+          { parse_mode: 'Markdown' }
+        );
+      } catch (err) {
+        console.error('[TelegramBot] Error in /chatid command:', err);
+      }
+    });
+
     // --- Command: /switch or /merchants ---
     bot.command(['switch', 'merchants'], async (ctx) => {
       try {
@@ -710,4 +729,116 @@ export async function initTelegramBot() {
   }
 }
 
-export default { initTelegramBot, parseTelegramCaption };
+/**
+ * Returns configured admin Telegram chat IDs from ADMIN_TELEGRAM_CHAT_IDS.
+ */
+export function getAdminTelegramChatIds() {
+  const raw = process.env.ADMIN_TELEGRAM_CHAT_IDS || '';
+  return raw
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Send a text message to all configured admin Telegram chats.
+ * Falls back to plain text if Telegram rejects Markdown formatting.
+ */
+export async function sendTelegramAdminMessage(text, { parseMode = 'Markdown' } = {}) {
+  if (process.env.ENABLE_TELEGRAM_ALERTS === 'false') {
+    return { success: false, reason: 'disabled' };
+  }
+
+  const token = process.env.ADMIN_TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) {
+    return { success: false, reason: 'missing_token' };
+  }
+
+  const chatIds = getAdminTelegramChatIds();
+  if (chatIds.length === 0) {
+    return { success: false, reason: 'no_chat_ids' };
+  }
+
+  let sentCount = 0;
+  for (const chatId of chatIds) {
+    try {
+      await postTelegramMessage(token, chatId, text, parseMode);
+      sentCount++;
+    } catch (err) {
+      // Retry without parse_mode in case dynamic fields contain unescaped Markdown chars
+      if (parseMode) {
+        try {
+          await postTelegramMessage(token, chatId, text, undefined);
+          sentCount++;
+          continue;
+        } catch (retryErr) {
+          console.error(`[TelegramAdmin] Failed to send to ${chatId}:`, retryErr.message);
+          continue;
+        }
+      }
+      console.error(`[TelegramAdmin] Failed to send to ${chatId}:`, err.message);
+    }
+  }
+
+  return { success: sentCount > 0, sentCount, total: chatIds.length };
+}
+
+async function postTelegramMessage(token, chatId, text, parseMode) {
+  // Prefer active Telegraf instance when using the same token
+  if (botInstance && token === process.env.TELEGRAM_BOT_TOKEN) {
+    const opts = parseMode ? { parse_mode: parseMode } : {};
+    return botInstance.telegram.sendMessage(chatId, text, opts);
+  }
+
+  const payload = { chat_id: chatId, text };
+  if (parseMode) payload.parse_mode = parseMode;
+
+  const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json();
+  if (!resp.ok || !data?.ok) {
+    throw new Error(data?.description || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+/**
+ * Send formatted order alert to all configured admin Telegram chats.
+ */
+export async function sendOrderAlertToTelegram({ orderDoc, orderId, orderType = 'store' }) {
+  try {
+    if (process.env.ENABLE_TELEGRAM_ALERTS === 'false') return;
+
+    let order = orderDoc;
+    if (!order && orderId) {
+      order = await Order.findById(orderId).populate('userId', 'name phone email').lean();
+      if (!order) {
+        order = await CourierOrder.findById(orderId).populate('userId', 'name phone email').lean();
+      }
+    }
+
+    if (!order) {
+      console.warn(`[TelegramAdmin] Order not found for alert (ID: ${orderId})`);
+      return;
+    }
+
+    const messageText = formatOrderAlertMessage({ order, type: orderType });
+    const res = await sendTelegramAdminMessage(messageText);
+    if (res?.sentCount > 0) {
+      const shortId = order._id?.toString().slice(-5).toUpperCase() || 'NEW';
+      console.log(`✅ Telegram alert sent for #${shortId} to ${res.sentCount}/${res.total} chat(s).`);
+    }
+  } catch (err) {
+    console.error('❌ Error sending Telegram order alert (non-blocking):', err.message);
+  }
+}
+
+export default {
+  initTelegramBot,
+  parseTelegramCaption,
+  sendTelegramAdminMessage,
+  sendOrderAlertToTelegram,
+};
