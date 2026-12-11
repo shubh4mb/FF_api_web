@@ -116,6 +116,8 @@ const merchantSchema = new mongoose.Schema(
       open: { type: String },
       close: { type: String },
       daysOpen: [String],
+      autoStatusMode: { type: String, enum: ['manual', 'schedule'], default: 'manual' },
+      weeklySchedule: { type: mongoose.Schema.Types.Mixed, default: null },
     },
     rating: { type: Number, default: 0 },
     reviewCount: { type: Number, default: 0 },

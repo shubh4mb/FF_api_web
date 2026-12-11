@@ -96,7 +96,7 @@ export const buildGenderVariants = (gender) => {
  * @param {string} [params.gender]
  * @returns {object|null} Returns null when strict mode has no nearby merchants.
  */
-export const buildNearbyMerchantFilter = ({ isStrict, nearbyMerchantIds = [], gender }) => {
+export const buildNearbyMerchantFilter = ({ isStrict, nearbyMerchantIds = [], gender, includeOffline = false }) => {
   const filter = {
     isActive: true,
     isVerified: true,
@@ -119,7 +119,7 @@ export const buildNearbyMerchantFilter = ({ isStrict, nearbyMerchantIds = [], ge
     filter.$and.push({
       $or: [
         { fulfillmentType: 'warehouse' },
-        { isOnline: true, isZoneLive: true },
+        includeOffline ? { isZoneLive: true } : { isOnline: true, isZoneLive: true },
       ],
     });
   } else {
@@ -272,4 +272,82 @@ export const resolvePrimaryWarehouseId = (
   }
 
   return activeIds[0];
+};
+
+function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getMerchantDistanceKm(merchant, userLat, userLng) {
+  if (typeof merchant?.distanceKm === 'number' && Number.isFinite(merchant.distanceKm)) {
+    return merchant.distanceKm;
+  }
+  const coords = merchant?.address?.location?.coordinates;
+  if (
+    Array.isArray(coords) &&
+    coords.length >= 2 &&
+    Number.isFinite(userLat) &&
+    Number.isFinite(userLng)
+  ) {
+    return haversineDistanceKm(userLat, userLng, Number(coords[1]), Number(coords[0]));
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+/**
+ * Ranks store cards across 4 tiers:
+ *   Tier 1: Up to 2 latest online stores user recently purchased from (not all-returned)
+ *   Tier 2: Nearby online stores sorted by distance
+ *   Tier 3: Recently verified / newly listed online stores (short-term boost window)
+ *   Tier 4: Offline stores sorted strictly by distance
+ */
+export const rankNearbyStores = (
+  stores = [],
+  { recentMerchantIds = [], userLat, userLng, now = new Date(), newStoreWindowDays = 14 } = {}
+) => {
+  const recentOrderMap = new Map();
+  recentMerchantIds.slice(0, 2).forEach((id, idx) => {
+    recentOrderMap.set(String(id), idx);
+  });
+
+  const boostCutoffMs = now.getTime() - newStoreWindowDays * 24 * 60 * 60 * 1000;
+
+  const isRecentlyVerified = (m) => {
+    const ts = m?.verifiedAt || m?.createdAt;
+    if (!ts) return false;
+    const ms = new Date(ts).getTime();
+    return Number.isFinite(ms) && ms >= boostCutoffMs;
+  };
+
+  const getTier = (m) => {
+    if (!m?.isOnline) return 4;
+    const idStr = String(m._id);
+    if (recentOrderMap.has(idStr)) return 1;
+    if (m.isNearby) return 2;
+    if (isRecentlyVerified(m)) return 3;
+    return 2.5;
+  };
+
+  return [...stores].sort((a, b) => {
+    const tierA = getTier(a);
+    const tierB = getTier(b);
+    if (tierA !== tierB) return tierA - tierB;
+
+    if (tierA === 1) {
+      return recentOrderMap.get(String(a._id)) - recentOrderMap.get(String(b._id));
+    }
+
+    const distA = getMerchantDistanceKm(a, userLat, userLng);
+    const distB = getMerchantDistanceKm(b, userLat, userLng);
+    if (distA !== distB) return distA - distB;
+
+    return String(a.shopName || '').localeCompare(String(b.shopName || ''));
+  });
 };

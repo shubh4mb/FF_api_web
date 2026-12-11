@@ -5,7 +5,9 @@ import {
   partitionStoreCards,
   resolvePrimaryWarehouseId,
   LIVE_WAREHOUSE_QUERY,
+  rankNearbyStores,
 } from "../../helperFns/nearbyStoreHelper.js";
+import { getNextOpeningDisplay } from "../../helperFns/storeScheduleHelper.js";
 
 export const getNearbyMerchants = async (req, res) => {
   try {
@@ -48,13 +50,14 @@ export const getNearbyMerchants = async (req, res) => {
       isStrict,
       nearbyMerchantIds: req.nearbyMerchantIds,
       gender,
+      includeOffline: true,
     });
     if (!filter) {
       return res.status(200).json({ merchants: [], warehousePartners: [] });
     }
 
     const merchants = await Merchant.find(filter)
-      .select('shopName logo genderCategory shipsWithinHours isOnline zoneId isZoneLive address backgroundImage rating stats fulfillmentType storeType isMultiBrand assignedWarehouseIds warehouseAssignments')
+      .select('shopName logo genderCategory shipsWithinHours isOnline zoneId isZoneLive address backgroundImage rating stats fulfillmentType storeType isMultiBrand assignedWarehouseIds warehouseAssignments verifiedAt createdAt operatingHours')
       .lean();
 
     const ProductFlat = (await import("../../models/productFlat.model.js")).default;
@@ -131,8 +134,53 @@ export const getNearbyMerchants = async (req, res) => {
 
     const { storeCards, warehousePartnerCards } = partitionStoreCards(merchantsWithNearby);
 
+    let recentMerchantIds = [];
+    const userId = req.user?.userId || req.user?.id;
+    if (userId) {
+      try {
+        const Order = (await import("../../models/order.model.js")).default;
+        const recentOrders = await Order.find({
+          userId,
+          orderStatus: { $nin: ['cancelled', 'rejected', 'payment_failed'] },
+          merchantId: { $ne: null },
+        })
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .select('merchantId items')
+          .lean();
+
+        const seen = new Set();
+        for (const ord of recentOrders) {
+          const items = Array.isArray(ord.items) ? ord.items : [];
+          const hasKeptOrActiveItem =
+            items.length === 0 ||
+            items.some((it) => it.tryStatus !== 'returned' && it.tryStatus !== 'return');
+          if (!hasKeptOrActiveItem) continue;
+          const mid = String(ord.merchantId);
+          if (!seen.has(mid)) {
+            seen.add(mid);
+            recentMerchantIds.push(mid);
+            if (recentMerchantIds.length >= 2) break;
+          }
+        }
+      } catch (recentErr) {
+        console.warn('Recent store lookup skipped:', recentErr.message);
+      }
+    }
+
+    const userLat = parseFloat(req.query.lat);
+    const userLng = parseFloat(req.query.lng);
+    const rankedStoreCards = rankNearbyStores(storeCards, {
+      recentMerchantIds,
+      userLat: Number.isFinite(userLat) ? userLat : undefined,
+      userLng: Number.isFinite(userLng) ? userLng : undefined,
+    }).map((m) => ({
+      ...m,
+      openingInfo: m.isOnline ? null : getNextOpeningDisplay(m),
+    }));
+
     return res.status(200).json({
-      merchants: [...warehouseStores, ...storeCards],
+      merchants: [...warehouseStores, ...rankedStoreCards],
       warehousePartners: warehousePartnerCards,
     });
   } catch (error) {

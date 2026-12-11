@@ -4,14 +4,14 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
 
 ---
 
-## 1. Silent JWT Refresh & `TokenExpiredError` Investigation (`FF_api_web` + `FlashFitsv2`)
+## 1. Silent JWT Refresh & `TokenExpiredError` Investigation (`FF_api_web` + `FlashFitsv2`) — `[DONE]`
 - **Symptom:** Backend logged `TokenExpiredError: jwt expired` (`jwtAuth.js:15`, printed by `console.log(err)` on line 50).
 - **What to check & fix:**
   1. Verify whether **all** auth paths (Phone OTP, Email OTP, Google Sign-In, Apple Sign-In) return and persist `refreshToken` in `SecureStore` (`PhoneLogin.tsx` / `AuthContext.tsx`) and that `POST /api/auth/refresh` (`auth.controllers.js:241`) issues a fresh `token` + `refreshToken` properly.
   2. Check `FlashFitsv2/api/axiosConfig.ts` lines 111-166: when `401` occurs, `axiosConfig.ts` refreshes via `/api/auth/refresh` and retries the failed request — confirm why it appeared to fail (e.g., missing `refreshToken` from email login, or race/stale `authToken` header, or expired refresh token).
   3. In `Backend/src/middleware/jwtAuth.js:50`, avoid noisy full-stack logging on routine `TokenExpiredError` (which is expected before a client triggers `/api/auth/refresh`).
 
-## 2. Cart Tabs Naming & Convert Try & Buy → Courier (`FlashFitsv2` + `FF_api_web`)
+## 2. Cart Tabs Naming & Convert Try & Buy → Courier (`FlashFitsv2` + `FF_api_web`) — `[DONE]`
 - **Current behavior (`app/(app)/cart.tsx`):**
   - Tab 1 (`activeTab === 'instant'`) is labeled **"Try & Buy"** (badge = number of T&B merchant carts).
   - Tab 2 (`activeTab === 'standard'`) is currently labeled **"Cart"** (badge = `courierItems.length`), which actually holds the **Standard / Courier Cart** — confusing inside the Shopping Cart screen.
@@ -20,18 +20,18 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - Rename the 2nd tab clearly (e.g. **"Standard Delivery"** or **"Courier"** instead of **"Cart"**), and clarify multi-merchant vs courier distinction.
   - Add an explicit option on Try & Buy cart items / merchant card to move/convert items to Courier Checkout when the merchant supports courier delivery.
 
-## 3. Cart "See more products from {{merchant}}" Text Overflow (`FlashFitsv2`)
+## 3. Cart "See more products from {{merchant}}" Text Overflow (`FlashFitsv2`) — `[DONE]`
 - **Bug:** On the Cart screen's "other products from the same merchant" section (`MerchantMoreProducts.tsx` / `cart.tsx` merchant more-products header), long merchant names cause `"See more products from {{merchant name}}"` to overflow over the **"Visit Store"** / action button instead of wrapping or truncating cleanly.
 - **Todo:** Add `flex: 1, minWidth: 0` on the left text container and `flexShrink: 0` on the button (`numberOfLines={2}` or clean wrap), mirroring the layout fix in `CouponOffersModal`.
 
-## 4. First-Run Gender Selection Onboarding + Sticky/Adaptive Default (`FlashFitsv2` + `FF_api_web`?)
+## 4. First-Run Gender Selection Onboarding + Sticky/Adaptive Default (`FlashFitsv2` + `FF_api_web`?) — `[DONE]`
 - **Requirement:**
   - Right after the initial 4–5 onboarding feature screens (whether the user swipes through or taps Skip), show a gender selection step: **"Male"**, **"Female"**, **"Prefer not to say"**.
   - Set the top nav gender filter default to that choice and show a confirmation popup/toast letting the user know that is their default from now on.
   - **Special rule for `"Prefer not to say"`:** Default to **Female** initially (and inform the user it's set as default), **but** adaptively remember and restore whichever gender tab they used last across sessions in local app storage (`AsyncStorage` / `SecureStore`) instead of locking back to Female.
   - Also allow changing the saved gender preference from **Profile** (`app/(app)/profile.tsx`).
 
-## 5. Merchant Store Online/Offline Scheduling (Now) & Location-Based Status + Rider Closed-Shop Handling (Later)
+## 5. Merchant Store Online/Offline Scheduling (Now) & Location-Based Status + Rider Closed-Shop Handling (Later) — `[DONE (Time-based scheduling; future items noted)]`
 - **Needed NOW (Time-based store scheduling across `FF_api_web`, `MerchantModule`, `FlashFitsv2`):**
   - Merchants (especially physical shops) can choose how store online/offline status is managed; implement **time-based scheduling** first.
   - Allow merchants to configure **open and close times per day of the week** with a UX-friendly schedule editor supporting **repeat options** (e.g. Every day / Mon–Fri / Weekends) **with per-day overrides**.
@@ -40,25 +40,26 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - **Location-based auto-online:** Show a physical shop as Online automatically when the merchant's device reaches within the shop's geofence/coordinates.
   - **Rider closed-shop fallback:** Handle the edge case where a shop showed Online and received an order, but the rider arrives and finds the shop physically closed — give the delivery partner app (`FlashFits-Delivery-App`) an action to report "Shop Closed" and notify/communicate with the customer cleanly (and cancel/refund without penalizing customer).
 
-## 6. Offline Store Card Display & Default Opening Time (`FlashFitsv2` + `FF_api_web`)
+## 6. Offline Store Card Display & Default Opening Time (`FlashFitsv2` + `FF_api_web`) — `[DONE]`
 - **Requirement:**
   - Grey out offline shops in store lists/cards (`CompactStoreCard` / `stores.tsx` / "Stores near you").
   - Show opening time on offline stores:
     - If the merchant has **not** configured a custom schedule/opening time: show default **10:00 AM** with **"mostly"** (e.g. *"Opens ~10:00 AM (mostly)"*).
     - If the merchant **has** specified exact open/close times for that day: show the **exact opening time without "mostly"** (e.g. *"Opens at 10:30 AM"*).
 
-## 7. Product Detail Page: "Go to Cart" & Inline Quantity (`+` / `-`) (`FlashFitsv2`)
+## 7. Product Detail Page: "Go to Cart" & Inline Quantity (`+` / `-`) (`FlashFitsv2`) — `[DONE]`
 - **Requirement (`app/(app)/product/[id].tsx`):**
   - When the selected product/variant/size is already in the cart, change the CTA from "Add to Cart" to **"Go to Cart"** / **"View Cart"**.
   - Also show inline **`-` / `+` quantity stepper** controls directly on the product page for the item already in the cart (syncing with `CartContext` / `CourierCartContext` stock limits).
 
-## 8. Order Tracking "Help" Dialog Back Gesture & App Theming (`FlashFitsv2`)
+## 8. Order Tracking "Help" Dialog Back Gesture & App Theming (`FlashFitsv2`) — `[DONE]`
 - **Bugs (`app/(app)/order-tracking.tsx`):**
   - When **Help** is tapped on the order placed / tracking page, the Android back button / back gesture does not close the dialog (`Modal` missing `onRequestClose` or using raw `Alert` / non-themed modal).
   - The Help dialog UI looks raw and is not styled with the app theme (`useTheme()` / `useThemedStyles()`).
 - **Todo:** Replace/upgrade it into a properly themed bottom sheet or modal that closes on hardware back / backdrop tap / close button.
 
-## 9. "Stores Near You" 2×3 Grid + 4-Tier Store Ranking (`FlashFitsv2` + `FF_api_web`)
+## 9. "Stores Near You" 2×3 Grid + 4-Tier Store Ranking (`FlashFitsv2` + `FF_api_web`) — `[DONE]`
+- **Design confirmed:** Tier 4 offline stores sort strictly by distance (no Tiers 1–3 sub-sorting among offline stores).
 - **UI Layout (`FlashFitsv2` home Try & Buy page):**
   - Display **"Stores near you"** as a **maximum 2 rows × 3 columns grid** (up to 6 visible stores, with "View All" for more) to increase store visibility on the home screen.
 - **Ranking / Priority Logic (`FF_api_web` nearby stores endpoint):**
@@ -68,28 +69,28 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   4. **Tier 4:** Offline stores.
   - **Open design question noted to confirm with user:** Should Tiers 1–3 also be sub-sorted inside Tier 4 (offline stores)? (e.g. recently purchased offline store before other offline stores, vs. strictly distance-sorted offline stores.)
 
-## 10. Branded, Admin-Manageable & Festival-Synced Email Templates (`FF_api_web` + `FF_api_web/website/FFmanagement` Admin Panel)
+## 10. Branded, Admin-Manageable & Festival-Synced Email Templates (`FF_api_web` + `FF_api_web/website/FFmanagement` Admin Panel) — `[PENDING - awaiting approval]`
 - **Requirement:**
   - Redesign backend transactional email templates (`services/mail.service.js`, invoice/OTP/order emails) so their visual identity matches the app's default theme (brand cyan `#00C2E8`, matte black `#111418`, clean typography/layout).
   - Make templates **configurable/editable from the Admin Panel (`FF_api_web/website/FFmanagement`)** rather than hardcoded HTML strings.
   - **Auto-sync email styling with the active festival/seasonal theme** (e.g. Spruce during Christmas) from the same theme/campaign config.
 
-## 11. Top Nav Spacing, Kids Filter Deduplication & Gliding Gender Pill (`FlashFitsv2/components/layout/MainHeader.tsx`)
+## 11. Top Nav Spacing, Kids Filter Deduplication & Gliding Gender Pill (`FlashFitsv2/components/layout/MainHeader.tsx`) — `[DONE]`
 - **Requirement:**
   - Add bottom breathing room below the `MEN | WOMEN | KIDS` switcher when the category strip is hidden (Stores, Categories, and Kids mode) so the header gradient doesn't end abruptly against the switcher.
   - Remove the duplicate `ALL KIDS | BOYS | GIRLS` sub-selector inside `MainHeader` (keep the redesigned centered pill in `KidsComingSoonSection`).
   - Smooth out the height transition when switching to/from `Kids` so the category strip collapse/expand doesn't cause an abrupt layout jump.
   - Add a gliding indicator animation (`transform: translateX` on native/UI thread) when switching between `MEN`, `WOMEN`, and `KIDS`.
 
-## 12. Bottom Sheet Backdrop Fade (`FlashFitsv2`)
+## 12. Bottom Sheet Backdrop Fade (`FlashFitsv2`) — `[DONE]`
 - **Requirement:**
   - Stop bottom sheet darkened backdrops from sliding up/down with `Modal animationType="slide"`. Fade the backdrop in/out in place while only the sheet content slides vertically.
 
-## 13. Smooth 60fps Marquee Banners & Animations (`FlashFitsv2`)
+## 13. Smooth 60fps Marquee Banners & Animations (`FlashFitsv2`) — `[DONE]`
 - **Requirement:**
   - Move `MainHeader` category auto-glide off JS `scrollTo` timers (which stutter on the JS thread) to UI-thread `Animated`/`Reanimated` `translateX` with `useNativeDriver: true` (matching `SlimFreeDeliveryBanner`), and verify `SlimFreeDeliveryBanner` avoids unnecessary re-renders during loop.
 
-## 14. Categories Page Gliding Selection & Auto-Scroll (`FlashFitsv2/app/(app)/(tabs)/categories.tsx`)
+## 14. Categories Page Gliding Selection & Auto-Scroll (`FlashFitsv2/app/(app)/(tabs)/categories.tsx`) — `[DONE]`
 - **Requirement:**
   - Add a gliding active indicator on the left category rail when switching categories.
   - Auto-scroll the left category rail to bring the pre-selected category (when navigated from the top category strip) into view.

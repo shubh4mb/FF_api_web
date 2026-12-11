@@ -199,7 +199,7 @@ router.post('/signup', signup);
  */
 router.post('/phoneLogin', phoneLogin)
 router.post('/checkDeliveryAvailability', checkDeliveryAvailability);
-router.get('/merchants/nearby', resolveNearbyMerchants, getNearbyMerchants);
+router.get('/merchants/nearby', authMiddlewareOptional, resolveNearbyMerchants, getNearbyMerchants);
 
 router.put('/push-token', authMiddleware, addPushToken);
 
