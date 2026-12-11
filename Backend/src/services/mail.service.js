@@ -82,6 +82,109 @@ export const sendMail = async (to, subject, text, html, attachments = []) => {
   throw new Error("No available email transport configured (Resend or Nodemailer).");
 };
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function resolveEmailTheme(now = new Date(), overrideTheme = null) {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  const mmdd = (ist.getUTCMonth() + 1) * 100 + ist.getUTCDate();
+  const isSpruceWindow = overrideTheme === 'spruce' || (overrideTheme !== 'default' && (mmdd >= 1211 || mmdd <= 101));
+
+  if (isSpruceWindow) {
+    return {
+      name: 'spruce',
+      headerBg: '#0D3B2E',
+      accent: '#D4AF37',
+      accentText: '#FEF3C7',
+      softBg: '#F2FBF7',
+      softBorder: '#CBE7DA',
+      festivalBanner: '✨ Season’s Greetings from FlashFits',
+    };
+  }
+
+  return {
+    name: 'default',
+    headerBg: '#111418',
+    accent: '#00C2E8',
+    accentText: '#E0F9FF',
+    softBg: '#F8FAFC',
+    softBorder: '#E2E8F0',
+    festivalBanner: null,
+  };
+}
+
+export function renderBrandedEmail({
+  subject = 'FlashFits',
+  title,
+  subtitle = '',
+  bodyHtml,
+  footerNote = 'Need help? Reach us anytime inside the FlashFits app.',
+  showFestival = true,
+  now = new Date(),
+  overrideTheme = null,
+}) {
+  const theme = showFestival
+    ? resolveEmailTheme(now, overrideTheme)
+    : resolveEmailTheme(now, 'default');
+
+  const brandLogoUrl = process.env.EMAIL_LOGO_URL || 'https://theflashfits.com/logo.png';
+
+  return `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #e2e8f0;">
+            <tr>
+              <td style="background-color:${theme.headerBg};padding:26px 24px;text-align:center;border-bottom:3px solid ${theme.accent};">
+                <table border="0" cellspacing="0" cellpadding="0" align="center">
+                  <tr>
+                    <td style="vertical-align:middle;padding-right:10px;">
+                      <img src="${escapeHtml(brandLogoUrl)}" alt="FlashFits" width="32" height="32" style="display:block;border-radius:8px;border:0;outline:none;" />
+                    </td>
+                    <td style="vertical-align:middle;text-align:left;">
+                      <div style="color:#ffffff;font-size:21px;font-weight:900;letter-spacing:2.5px;line-height:1;">FLASHFITS</div>
+                      <div style="color:${theme.accentText};font-size:10px;letter-spacing:1.5px;margin-top:4px;text-transform:uppercase;">30-Min Try &amp; Buy Fashion</div>
+                    </td>
+                  </tr>
+                </table>
+                ${showFestival && theme.festivalBanner ? `<div style="margin-top:12px;display:inline-block;padding:4px 12px;border-radius:999px;background-color:rgba(255,255,255,0.12);color:${theme.accentText};font-size:11px;font-weight:700;">${theme.festivalBanner}</div>` : ''}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:30px 26px;">
+                <h2 style="font-size:21px;font-weight:800;color:#0f172a;margin:0 0 8px 0;">${escapeHtml(title)}</h2>
+                ${subtitle ? `<p style="font-size:14px;line-height:21px;color:#475569;margin:0 0 22px 0;">${escapeHtml(subtitle)}</p>` : ''}
+                ${bodyHtml}
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:18px 24px;text-align:center;">
+                <p style="font-size:12px;color:#64748b;margin:0 0 6px 0;">${escapeHtml(footerNote)}</p>
+                <p style="font-size:11px;color:#94a3b8;margin:0;">&copy; ${new Date().getFullYear()} FlashFits. All rights reserved.</p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
 export const sendOtpEmail = async (email, otp, purpose = 'email_register') => {
   const isReset = purpose === 'password_reset';
   const title = isReset ? 'Reset Your Password' : 'Verify Your Email';
@@ -90,64 +193,25 @@ export const sendOtpEmail = async (email, otp, purpose = 'email_register') => {
     ? 'Use the verification code below to reset your FlashFits account password. This code is valid for 10 minutes.'
     : 'Welcome to FlashFits! Use the verification code below to verify your email address and complete your registration. This code is valid for 10 minutes.';
 
-  const html = `
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>${subject}</title>
-      </head>
-      <body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; padding: 40px 20px;">
-          <tr>
-            <td align="center">
-              <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 480px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
-                <!-- Header -->
-                <tr>
-                  <td style="background-color: #0f172a; padding: 32px 24px; text-align: center;">
-                    <span style="color: #ffffff; font-size: 26px; font-weight: 900; letter-spacing: 3px; display: inline-block;">FLASHFITS</span>
-                    <div style="color: #94a3b8; font-size: 11px; letter-spacing: 1.5px; margin-top: 4px; text-transform: uppercase;">Style Delivered Fast</div>
-                  </td>
-                </tr>
-                <!-- Content -->
-                <tr>
-                  <td style="padding: 36px 28px; text-align: center;">
-                    <h2 style="font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 12px 0;">${title}</h2>
-                    <p style="font-size: 15px; line-height: 24px; color: #475569; margin: 0 0 28px 0;">
-                      ${message}
-                    </p>
-                    
-                    <!-- OTP Box -->
-                    <div style="background-color: #f8fafc; border: 2px dashed #cbd5e1; border-radius: 14px; padding: 18px 24px; display: inline-block; margin-bottom: 28px;">
-                      <span style="font-size: 36px; font-weight: 900; letter-spacing: 10px; color: #0f172a; font-family: 'SF Mono', Consolas, Monaco, monospace; display: block; margin-left: 10px;">
-                        ${otp}
-                      </span>
-                    </div>
-
-                    <p style="font-size: 13px; color: #64748b; margin: 0 0 8px 0;">
-                      This code will expire in <strong style="color: #0f172a;">10 minutes</strong>.
-                    </p>
-                    <p style="font-size: 12px; color: #94a3b8; margin: 0;">
-                      If you didn't request this code, you can safely ignore this email.
-                    </p>
-                  </td>
-                </tr>
-                <!-- Footer -->
-                <tr>
-                  <td style="background-color: #f8fafc; border-top: 1px solid #f1f5f9; padding: 20px 24px; text-align: center;">
-                    <p style="font-size: 12px; color: #94a3b8; margin: 0;">
-                      &copy; ${new Date().getFullYear()} FlashFits. All rights reserved.
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </body>
-    </html>
+  const bodyHtml = `
+    <div style="text-align:center;">
+      <div style="background-color:#f8fafc;border:2px dashed #cbd5e1;border-radius:14px;padding:18px 24px;display:inline-block;margin-bottom:22px;">
+        <span style="font-size:34px;font-weight:900;letter-spacing:10px;color:#0f172a;font-family:'SF Mono',Consolas,Monaco,monospace;display:block;margin-left:10px;">
+          ${escapeHtml(otp)}
+        </span>
+      </div>
+      <p style="font-size:13px;color:#64748b;margin:0 0 6px 0;">This code expires in <strong style="color:#0f172a;">10 minutes</strong>.</p>
+      <p style="font-size:12px;color:#94a3b8;margin:0;">If you didn't request this code, you can safely ignore this email.</p>
+    </div>
   `;
+
+  const html = renderBrandedEmail({
+    subject,
+    title,
+    subtitle: message,
+    bodyHtml,
+    showFestival: false, // Keep auth/OTP emails clean & neutral
+  });
 
   return sendMail(
     email,
@@ -158,76 +222,126 @@ export const sendOtpEmail = async (email, otp, purpose = 'email_register') => {
 };
 
 export const sendVerificationEmail = async (merchantEmail, shopName) => {
-  const subject = "Shop Verified - Welcome to FlashFits!";
+  const safeShop = escapeHtml(shopName);
+  const subject = 'Shop Verified - Welcome to FlashFits!';
   const text = `Congratulations ${shopName}! Your shop has been verified and is now live on the FlashFits app.`;
-  const html = `
-    <div style="font-family: sans-serif; padding: 20px; color: #333; line-height: 1.6;">
-      <h2 style="color: #000;">Congratulations, ${shopName}!</h2>
-      <p>We are excited to inform you that your shop has been <strong>successfully verified</strong> by our admin team.</p>
-      <p>Your products are now visible to customers on the FlashFits app. You can now start receiving orders and managing your shop inventory.</p>
-      <div style="margin-top: 30px; padding: 15px; background: #f9f9f9; border-radius: 8px;">
-        <p style="margin: 0; font-size: 14px;"><strong>Next steps:</strong></p>
-        <ul style="font-size: 14px; margin-top: 5px;">
-          <li>Log in to your merchant dashboard</li>
-          <li>Ensure your stock levels are accurate</li>
-          <li>Start processing your orders</li>
-        </ul>
-      </div>
-      <p style="margin-top: 30px;">Best regards,<br/><strong>The FlashFits Team</strong></p>
+  const theme = resolveEmailTheme();
+
+  const bodyHtml = `
+    <p style="font-size:14px;line-height:22px;color:#334155;margin:0 0 18px 0;">
+      Your store is now live and visible to nearby shoppers on FlashFits.
+    </p>
+    <div style="padding:16px;background:${theme.softBg};border:1px solid ${theme.softBorder};border-radius:12px;">
+      <p style="margin:0 0 8px 0;font-size:13px;font-weight:800;color:#0f172a;">Next steps to start selling</p>
+      <ul style="margin:0;padding-left:18px;font-size:13px;line-height:22px;color:#334155;">
+        <li>Log in to your Merchant Dashboard</li>
+        <li>Keep stock and store timings up to date</li>
+        <li>Accept incoming Try &amp; Buy and Courier orders promptly</li>
+      </ul>
     </div>
   `;
+
+  const html = renderBrandedEmail({
+    subject,
+    title: `Congratulations, ${safeShop}!`,
+    subtitle: 'Your store has been verified by the FlashFits team.',
+    bodyHtml,
+    showFestival: true,
+  });
+
   return sendMail(merchantEmail, subject, text, html);
 };
 
 export const sendMerchantPaymentReceiptEmail = async (merchantEmail, shopName, pdfBuffer) => {
-  const subject = "Payment Receipt - Flashfits";
-  const text = `Hi ${shopName},\n\nThank you for your payment. Please find your receipt attached as a PDF.\n\nBest regards,\nThe Flashfits Team`;
-  const html = `
-    <div style="font-family: sans-serif; padding: 20px; color: #333; line-height: 1.6;">
-      <h2 style="color: #000;">Payment Receipt</h2>
-      <p>Hi ${shopName},</p>
-      <p>Thank you for your payment. Please find your receipt attached as a PDF document.</p>
-      <p style="margin-top: 30px;">Best regards,<br/><strong>The Flashfits Team</strong></p>
+  const safeShop = escapeHtml(shopName);
+  const subject = 'Payment Receipt - FlashFits';
+  const text = `Hi ${shopName},\n\nThank you for your payment. Please find your receipt attached as a PDF.\n\nBest regards,\nThe FlashFits Team`;
+  const theme = resolveEmailTheme();
+
+  const bodyHtml = `
+    <div style="padding:16px;background:${theme.softBg};border:1px solid ${theme.softBorder};border-radius:12px;margin-bottom:16px;">
+      <p style="margin:0;font-size:14px;line-height:22px;color:#334155;">
+        Hi <strong>${safeShop}</strong>, thank you for your payment. Your official PDF receipt is attached to this email.
+      </p>
     </div>
   `;
 
-  const attachments = [
-    {
-      filename: 'Flashfits_Receipt.pdf',
-      content: pdfBuffer,
-    }
-  ];
+  const html = renderBrandedEmail({
+    subject,
+    title: 'Merchant Payment Receipt',
+    subtitle: 'Your payment has been recorded.',
+    bodyHtml,
+    showFestival: true,
+  });
 
-  return sendMail(merchantEmail, subject, text, html, attachments);
+  return sendMail(merchantEmail, subject, text, html, [
+    { filename: 'Flashfits_Receipt.pdf', content: pdfBuffer },
+  ]);
 };
 
 export const sendCustomerInvoiceEmail = async (customerEmail, customerName, invoiceData, pdfBuffer) => {
-  const safeName = customerName || "Customer";
-  const shortId = invoiceData.shortOrderId || "";
+  const safeName = customerName || 'Customer';
+  const shortId = invoiceData.shortOrderId || '';
   const totalPayable = invoiceData.summary?.totalPayable ?? 0;
   const subject = `Your FlashFits Invoice #${invoiceData.invoiceNumber} (Order #${shortId})`;
   const text = `Hi ${safeName},\n\nThank you for your order with FlashFits! Your payment of Rs. ${totalPayable} has been received.\n\nPlease find your invoice (${invoiceData.invoiceNumber}) attached as a PDF.\n\nBest regards,\nThe FlashFits Team`;
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 24px; color: #222; line-height: 1.6; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #111; margin-bottom: 8px;">Thank you for your order, ${safeName}!</h2>
-      <p style="color: #555; margin-top: 0;">Your payment for order <strong>#${shortId}</strong> (${invoiceData.orderType}) is complete.</p>
-      <div style="margin: 20px 0; padding: 16px; background: #f8f9fa; border-radius: 8px; border: 1px solid #e9ecef;">
-        <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Invoice Number:</strong> ${invoiceData.invoiceNumber}</p>
-        <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Date:</strong> ${invoiceData.invoiceDate}</p>
-        <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Payment Method:</strong> ${invoiceData.paymentMethod}</p>
-        <p style="margin: 0; font-size: 15px;"><strong>Total Paid:</strong> Rs. ${totalPayable}</p>
-      </div>
-      <p style="font-size: 14px; color: #444;">Your detailed invoice is attached to this email as a PDF. You can also download it anytime from the FlashFits app.</p>
-      <p style="margin-top: 28px; font-size: 14px;">Best regards,<br/><strong>The FlashFits Team</strong></p>
+  const theme = resolveEmailTheme();
+
+  const bodyHtml = `
+    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background:${theme.softBg};border:1px solid ${theme.softBorder};border-radius:12px;margin-bottom:18px;">
+      <tr>
+        <td style="padding:16px 18px;">
+          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size:13.5px;line-height:24px;color:#334155;">
+            <tr><td><strong>Invoice Number</strong></td><td align="right" style="color:#0f172a;font-weight:700;">#${escapeHtml(invoiceData.invoiceNumber)}</td></tr>
+            <tr><td><strong>Order ID</strong></td><td align="right" style="color:#0f172a;font-weight:700;">#${escapeHtml(shortId)} (${escapeHtml(invoiceData.orderType)})</td></tr>
+            <tr><td><strong>Date</strong></td><td align="right">${escapeHtml(invoiceData.invoiceDate)}</td></tr>
+            <tr><td><strong>Payment Method</strong></td><td align="right">${escapeHtml(invoiceData.paymentMethod)}</td></tr>
+            <tr><td style="padding-top:8px;border-top:1px solid ${theme.softBorder};font-size:15px;font-weight:800;color:#0f172a;">Total Paid</td><td align="right" style="padding-top:8px;border-top:1px solid ${theme.softBorder};font-size:16px;font-weight:900;color:#0f172a;">Rs. ${escapeHtml(totalPayable)}</td></tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+    <p style="font-size:13px;line-height:20px;color:#475569;margin:0;">
+      Your detailed tax invoice PDF is attached to this email, and you can also download it anytime from the FlashFits app.
+    </p>
+  `;
+
+  const html = renderBrandedEmail({
+    subject,
+    title: `Thank you for your order, ${safeName}!`,
+    subtitle: `Payment for order #${shortId} is complete.`,
+    bodyHtml,
+    showFestival: true,
+  });
+
+  return sendMail(customerEmail, subject, text, html, [
+    { filename: `FlashFits_Invoice_${invoiceData.invoiceNumber}.pdf`, content: pdfBuffer },
+  ]);
+};
+
+export const sendOrderCancellationEmail = async (customerEmail, customerName, { orderId, totalAmount, refundMessage } = {}) => {
+  const safeName = customerName || 'Customer';
+  const shortId = String(orderId || '').slice(-6).toUpperCase();
+  const subject = `FlashFits Order #${shortId} Cancelled`;
+  const refundText = refundMessage || 'If any amount was paid online, your refund has been initiated and will reflect in 5-7 business days.';
+  const text = `Hi ${safeName},\n\nYour FlashFits order #${shortId} has been cancelled.\n${refundText}\n\nBest regards,\nThe FlashFits Team`;
+  const theme = resolveEmailTheme();
+
+  const bodyHtml = `
+    <div style="padding:16px;background:${theme.softBg};border:1px solid ${theme.softBorder};border-radius:12px;margin-bottom:16px;">
+      <p style="margin:0 0 6px 0;font-size:13.5px;color:#0f172a;"><strong>Order ID:</strong> #${escapeHtml(shortId)}</p>
+      ${totalAmount != null ? `<p style="margin:0 0 6px 0;font-size:13.5px;color:#0f172a;"><strong>Order Amount:</strong> Rs. ${escapeHtml(totalAmount)}</p>` : ''}
+      <p style="margin:0;font-size:13px;line-height:20px;color:#475569;">${escapeHtml(refundText)}</p>
     </div>
   `;
 
-  const attachments = [
-    {
-      filename: `FlashFits_Invoice_${invoiceData.invoiceNumber}.pdf`,
-      content: pdfBuffer,
-    }
-  ];
+  const html = renderBrandedEmail({
+    subject,
+    title: `Order #${shortId} Cancelled`,
+    subtitle: `Hi ${safeName}, your order cancellation is confirmed.`,
+    bodyHtml,
+    showFestival: true,
+  });
 
-  return sendMail(customerEmail, subject, text, html, attachments);
+  return sendMail(customerEmail, subject, text, html);
 };
