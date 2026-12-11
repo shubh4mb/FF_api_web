@@ -73,3 +73,23 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - Redesign backend transactional email templates (`services/mail.service.js`, invoice/OTP/order emails) so their visual identity matches the app's default theme (brand cyan `#00C2E8`, matte black `#111418`, clean typography/layout).
   - Make templates **configurable/editable from the Admin Panel (`FF_api_web/website/FFmanagement`)** rather than hardcoded HTML strings.
   - **Auto-sync email styling with the active festival/seasonal theme** (e.g. Spruce during Christmas) from the same theme/campaign config.
+
+## 11. Top Nav Spacing, Kids Filter Deduplication & Gliding Gender Pill (`FlashFitsv2/components/layout/MainHeader.tsx`)
+- **Requirement:**
+  - Add bottom breathing room below the `MEN | WOMEN | KIDS` switcher when the category strip is hidden (Stores, Categories, and Kids mode) so the header gradient doesn't end abruptly against the switcher.
+  - Remove the duplicate `ALL KIDS | BOYS | GIRLS` sub-selector inside `MainHeader` (keep the redesigned centered pill in `KidsComingSoonSection`).
+  - Smooth out the height transition when switching to/from `Kids` so the category strip collapse/expand doesn't cause an abrupt layout jump.
+  - Add a gliding indicator animation (`transform: translateX` on native/UI thread) when switching between `MEN`, `WOMEN`, and `KIDS`.
+
+## 12. Bottom Sheet Backdrop Fade (`FlashFitsv2`)
+- **Requirement:**
+  - Stop bottom sheet darkened backdrops from sliding up/down with `Modal animationType="slide"`. Fade the backdrop in/out in place while only the sheet content slides vertically.
+
+## 13. Smooth 60fps Marquee Banners & Animations (`FlashFitsv2`)
+- **Requirement:**
+  - Move `MainHeader` category auto-glide off JS `scrollTo` timers (which stutter on the JS thread) to UI-thread `Animated`/`Reanimated` `translateX` with `useNativeDriver: true` (matching `SlimFreeDeliveryBanner`), and verify `SlimFreeDeliveryBanner` avoids unnecessary re-renders during loop.
+
+## 14. Categories Page Gliding Selection & Auto-Scroll (`FlashFitsv2/app/(app)/(tabs)/categories.tsx`)
+- **Requirement:**
+  - Add a gliding active indicator on the left category rail when switching categories.
+  - Auto-scroll the left category rail to bring the pre-selected category (when navigated from the top category strip) into view.
