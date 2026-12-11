@@ -2,6 +2,8 @@
 
 Written 2026-12-09, to be implemented 2026-12-10. Read `../reports/razorpay-upi-checkout.md` §6 first: it says what is already built.
 
+> **Status (2026-12-11):** Backend (`finalizeCourierPayment`, `finalizeFinalPayment`, thin verifies, warehouse courier branch, webhook & status endpoints, unit + local `mongod` E2E checks) and `FlashFitsv2` JS wiring (`payCourier`, `payFinal`, `checkout.tsx`, `order-tracking.tsx`) are **implemented** (uncommitted). Device testing is in progress; see `../reports/razorpay-upi-checkout.md` §7 for the 3-flow test guide.
+
 ## State at the end of 2026-12-09
 - Upfront Try & Buy payment is fully on the native SDK and the backend finalizer (`Backend/src/helperFns/paymentFinalizer.js`). Committed locally in FF_api_web (dev2) and FlashFitsv2 (production). **Not tested on a device. Nothing pushed except MerchantModule.**
 - Courier checkout and final payment already *open* the native SDK (they import `openRazorpayCheckout` from `utils/razorpayCheckout.ts`) but still depend on the client calling verify, plus partial webhook branches. That is the gap this plan closes.

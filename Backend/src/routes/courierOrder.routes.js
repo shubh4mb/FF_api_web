@@ -5,6 +5,7 @@ import {
   initiateCourierOrder,
   initiateCourierCheckout,
   verifyCourierOrderPayment,
+  getCourierPaymentStatus,
   getUserCourierOrders,
   getCourierOrderById,
   getMerchantCourierOrders,
@@ -108,6 +109,7 @@ router.get('/orders', authMiddleware, getUserCourierOrders);
  *       200:
  *         description: Courier order details
  */
+router.get('/orders/:orderId/payment-status', authMiddleware, getCourierPaymentStatus);
 router.get('/orders/:orderId/invoice', authMiddleware, downloadCourierOrderInvoice);
 router.get('/orders/:orderId', authMiddleware, getCourierOrderById);
 

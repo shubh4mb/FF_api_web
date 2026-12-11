@@ -26,7 +26,15 @@ import AppConfig from "../../models/appConfig.model.js";
 import { generateReceiptPDF } from "../../utils/pdfGenerator.js";
 import { sendMerchantPaymentReceiptEmail } from "../../services/mail.service.js";
 import { createWarehouseTBOrder } from "./warehouseOrder.controllers.js";
-import { finalizeUpfrontPayment, reconcileWithRazorpay, describeFailure } from "../../helperFns/paymentFinalizer.js";
+import {
+  finalizeUpfrontPayment,
+  finalizeCourierPayment,
+  finalizeFinalPayment,
+  reconcileWithRazorpay,
+  describeFailure,
+  isFinalOrderPayment,
+  formatPaymentStatusResponse,
+} from "../../helperFns/paymentFinalizer.js";
 import { cancelAndCleanupOrder } from "../../helperFns/orderCancellationHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
 import {
@@ -511,32 +519,31 @@ export const verifyPayment = async (req, res) => {
 const lastReconcileAt = new Map();
 export const getPaymentStatus = async (req, res) => {
   try {
-    const order = await Order.findOne({ _id: req.params.orderId, userId: req.user.userId });
+    const kind = ["upfront", "final", "courier"].includes(req.query?.kind) ? req.query.kind : "upfront";
+    const Model = kind === "courier" ? CourierOrder : Order;
+    const order = await Model.findOne({ _id: req.params.orderId, userId: req.user.userId });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
     let current = order;
-    if (order.paymentStatus === "pending" && order.orderStatus === "pending") {
-      const last = lastReconcileAt.get(String(order._id)) || 0;
+    const shouldReconcile =
+      kind === "courier"
+        ? order.paymentStatus === "pending" && order.orderStatus !== "cancelled"
+        : kind === "final"
+          ? isFinalOrderPayment(order) && order.orderStatus !== "cancelled"
+          : order.paymentStatus === "pending" && order.orderStatus === "pending";
+
+    if (shouldReconcile) {
+      const key = `${kind}:${order._id}`;
+      const last = lastReconcileAt.get(key) || 0;
       if (Date.now() - last > 3000) {
-        lastReconcileAt.set(String(order._id), Date.now());
+        lastReconcileAt.set(key, Date.now());
         if (lastReconcileAt.size > 5000) lastReconcileAt.clear();
-        const r = await reconcileWithRazorpay(order, "status_poll");
-        if (r?.finalized || r?.reason === "already_processed") current = await Order.findById(order._id);
+        const r = await reconcileWithRazorpay(order, "status_poll", kind);
+        if (r?.finalized || r?.reason === "already_processed") current = await Model.findById(order._id);
       }
     }
 
-    const paid = ["delivery_fee_paid", "paid"].includes(current.paymentStatus);
-    return res.status(200).json({
-      orderId: current._id,
-      paid,
-      paymentStatus: current.paymentStatus,
-      orderStatus: current.orderStatus,
-      // "pending" means keep waiting; "failed" means the last attempt failed but the order can still be paid.
-      state: paid ? "paid" : current.orderStatus === "cancelled" ? "cancelled" : current.paymentFailure?.at ? "failed" : "pending",
-      failure: paid ? null : current.paymentFailure
-        ? { code: current.paymentFailure.code, description: current.paymentFailure.description, reason: current.paymentFailure.reason }
-        : null,
-    });
+    return res.status(200).json(formatPaymentStatusResponse(current, kind));
   } catch (error) {
     console.error("getPaymentStatus error:", error);
     return res.status(500).json({ message: "Could not read payment status" });
@@ -581,16 +588,24 @@ const razorpayWebhookInner = async (req, res) => {
   if (event === "payment.failed" && payment) {
     // A failed attempt does not kill the Razorpay order: the customer can retry. Record why, so the app can
     // say so, and leave expiry to the abandoned-order sweep.
-    const failed = await Order.findOneAndUpdate(
-      { razorpayOrderId: payment.order_id, paymentStatus: "pending" },
-      { $set: { paymentFailure: describeFailure(payment, "webhook") } }
+    const failure = describeFailure(payment, "webhook");
+    const failedOrder = await Order.findOneAndUpdate(
+      { razorpayOrderId: payment.order_id, paymentStatus: { $in: ["pending", "delivery_fee_paid"] } },
+      { $set: { paymentFailure: failure } }
     );
+    const failedCourier = failedOrder
+      ? null
+      : await CourierOrder.findOneAndUpdate(
+          { razorpayOrderId: payment.order_id, paymentStatus: "pending" },
+          { $set: { paymentFailure: failure } }
+        );
     await logAuditEvent({
-      action: "PAYMENT_FAILED",
+      action: failedCourier ? "COURIER_PAYMENT_FAILED" : "PAYMENT_FAILED",
       message: `Razorpay payment failed (${payment.error_code || "unknown"}: ${payment.error_description || "no description"}) for Razorpay order ${payment.order_id}`,
       status: "failure",
-      orderId: failed?._id,
-      userId: failed?.userId,
+      orderId: failedOrder?._id,
+      courierOrderId: failedCourier?._id,
+      userId: failedOrder?.userId || failedCourier?.userId,
       details: { paymentId: payment.id, method: payment.method, code: payment.error_code, reason: payment.error_reason, step: payment.error_step },
       req,
     });
@@ -612,99 +627,21 @@ const razorpayWebhookInner = async (req, res) => {
   if ((event === "payment.captured" || event === "order.paid") && payment) {
     const rzpOrderId = payment.order_id;
 
-    // 1. Check if it's a Try & Buy Order
+    // 1. Check if it's a Try & Buy Order (final payment vs upfront delivery fee)
     const order = await Order.findOne({ razorpayOrderId: rzpOrderId });
-    if (order && !(order.finalBilling?.totalPayable > 0)) {
-      // Upfront payment: the same finalizer the app's verify call uses (idempotent, race-safe).
-      await finalizeUpfrontPayment({ orderId: order._id, paymentId: payment.id, source: "webhook" });
-      return res.status(200).json({ status: "ok" });
-    }
     if (order) {
-      if (order.paymentStatus === "paid" || order.paymentStatus === "delivery_fee_paid" && !order.finalBilling?.totalPayable) {
-        console.log(`[Webhook] Order ${order._id} already processed.`);
-        return res.status(200).json({ status: "ok" });
-      }
-
-      order.razorpayPaymentId = payment.id;
-      
-      // Determine if this is Upfront or Final payment
-      let isFinal = false;
-      if (order.finalBilling?.totalPayable > 0) {
-        // This is the Final Payment
-        isFinal = true;
-        order.paymentStatus = "paid";
-        order.orderStatus = "selection_made";
-        order.customerDeliveryStatus = "completed";
-        
-        // Run settlement
-        import("../../helperFns/orderSettlement.js").then(({ settleOrder }) => {
-          settleOrder(order).catch(err => console.error("[Webhook] Settlement failed", err));
-        });
+      if (isFinalOrderPayment(order)) {
+        await finalizeFinalPayment({ orderId: order._id, paymentId: payment.id, source: "webhook" });
       } else {
-        // This is the Upfront Payment
-        order.paymentStatus = "delivery_fee_paid";
-        order.orderStatus = "placed";
-        const isWh = order.fulfillmentSource === 'warehouse' || Boolean(order.warehouseId);
-        sendOrderAlertToWhatsApp({ orderDoc: order, orderType: isWh ? 'warehouse' : 'try_and_buy' }).catch((err) =>
-          console.error('[WhatsApp Alert] Webhook error:', err.message)
-        );
+        await finalizeUpfrontPayment({ orderId: order._id, paymentId: payment.id, source: "webhook" });
       }
-
-      await order.save();
-      
-      await logAuditEvent({
-        action: "PAYMENT_SUCCESS",
-        message: `Payment captured via Webhook for order #${order._id.toString().slice(-5).toUpperCase()} (${isFinal ? 'Final' : 'Upfront'} Payment). Razorpay Payment ID: ${payment.id}`,
-        status: "success",
-        orderId: order._id,
-        userId: order.userId,
-        merchantId: order.merchantId,
-        details: {
-          webhookEvent: event,
-          paymentId: payment.id,
-          isFinalPayment: isFinal,
-          totalPayable: isFinal ? order.finalBilling?.totalPayable : order.totalPayable,
-        },
-        req,
-      });
-
-      console.log(`[Webhook] Order ${order._id} updated successfully.`);
       return res.status(200).json({ status: "ok" });
     }
 
-    // 2. Check if it's a Courier Order
-    const courierOrder = await CourierOrder.findOne({ razorpayOrderId: rzpOrderId });
+    // 2. Check if it's a Courier Order (handles single, multi-merchant, and warehouse courier orders)
+    const courierOrder = await CourierOrder.findOne({ razorpayOrderId: rzpOrderId }).select("_id").lean();
     if (courierOrder) {
-      if (courierOrder.paymentStatus === 'paid') {
-        return res.status(200).json({ status: "ok" });
-      }
-
-      courierOrder.paymentStatus = 'paid';
-      courierOrder.razorpayPaymentId = payment.id;
-      courierOrder.orderStatus = 'confirmed';
-      await courierOrder.save();
-
-      sendOrderAlertToWhatsApp({ orderDoc: courierOrder, orderType: 'courier' }).catch((err) =>
-        console.error('[WhatsApp Alert] Courier webhook error:', err.message)
-      );
-
-      
-      await logAuditEvent({
-        action: "COURIER_PAYMENT_SUCCESS",
-        message: `Courier order payment captured via Webhook for order #${courierOrder._id.toString().slice(-5).toUpperCase()}. Razorpay Payment ID: ${payment.id}`,
-        status: "success",
-        courierOrderId: courierOrder._id,
-        userId: courierOrder.userId,
-        merchantId: courierOrder.merchantId,
-        details: {
-          webhookEvent: event,
-          paymentId: payment.id,
-          totalPayable: courierOrder.totalPayable,
-        },
-        req,
-      });
-
-      console.log(`[Webhook] CourierOrder ${courierOrder._id} updated successfully.`);
+      await finalizeCourierPayment({ razorpayOrderId: rzpOrderId, paymentId: payment.id, source: "webhook" });
       return res.status(200).json({ status: "ok" });
     }
 
@@ -1485,9 +1422,6 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
 };
 
 export const verifyFinalPayment = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
   try {
     let {
       razorpay_order_id,
@@ -1521,174 +1455,47 @@ export const verifyFinalPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid signature" });
     }
 
-    const order = await Order.findOne({ _id: orderId, userId }).session(session);
+    const order = await Order.findOne({ _id: orderId, userId });
     if (!order || order.razorpayOrderId !== razorpay_order_id) {
-      await session.abortTransaction();
-      session.endSession();
       return res.status(400).json({ message: "Invalid order" });
     }
 
-    if (order.paymentStatus === "paid") {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(200).json({
-        success: true,
-        message: "Payment already verified",
-        orderId: order._id,
+    const result = await finalizeFinalPayment({
+      orderId: order._id,
+      paymentId: razorpay_payment_id,
+      source: "client_verify",
+    });
+
+    if (!result.finalized && result.reason === "cancelled") {
+      return res.status(409).json({
+        success: false,
+        message: "This order was cancelled. Any amount charged will be refunded.",
       });
     }
 
-    // === Mark payment done ===
-    order.razorpayPaymentId = razorpay_payment_id;
-    order.paymentStatus = "paid";
-    order.paymentMethod = "online";
-    order.otp = null;
-    if (!order.trialPhaseEnd && order.trialPhaseStart) {
-      order.trialPhaseEnd = new Date();
-    }
-
-    const returnedItems = order.items.filter(item => item.status !== 'out_of_stock' && item.tryStatus === 'returned');
-    const acceptedItems = order.items.filter(item =>
-      item.status !== 'out_of_stock' && (item.tryStatus === 'accepted' || item.tryStatus === 'not-triable')
+    const finalOrder = result.order || order;
+    const returnedItems = (finalOrder.items || []).filter(
+      (item) => item.status !== "out_of_stock" && item.tryStatus === "returned"
     );
-    const allItemsAccepted = returnedItems.length === 0;
-
-    if (allItemsAccepted) {
-      order.orderStatus = "completed";
-      order.customerDeliveryStatus = "completed";
-      order.deliveryRiderStatus = "completed";
-    } else {
-      // Partial/full return — rider still needs to go back to merchant
-      order.orderStatus = "return_in_progress";
-      order.customerDeliveryStatus = "completed";
-      order.deliveryRiderStatus = "returning";
-    }
-
-    // === Deduct stock ONLY for accepted/kept items ===
-    const stockUpdateErrors = [];
-    for (const item of acceptedItems) {
-      let targetDoc = null;
-      if (item.variantId) {
-        targetDoc = await ProductFlat.findById(item.variantId);
-      }
-      if (!targetDoc && item.productId) {
-        const docs = await ProductFlat.find({ styleGroupId: item.productId, size: item.size });
-        targetDoc = docs.find(d => generateColorVariantId(item.productId.toString(), d.color?.name) === item.variantId?.toString()) || docs[0];
-      }
-      if (targetDoc) {
-        const result = await ProductFlat.updateOne(
-          { _id: targetDoc._id },
-          { $inc: { stock: -item.quantity, reservedStock: -item.quantity } },
-          { session }
-        );
-        if (result.modifiedCount === 0) {
-          stockUpdateErrors.push(item.productId);
-        }
-      } else {
-        stockUpdateErrors.push(item.productId);
-      }
-    }
-
-    // === Free up the rider if all items accepted (no return trip needed) ===
-    if (allItemsAccepted && order.deliveryRiderId) {
-      await DeliveryRider.findByIdAndUpdate(order.deliveryRiderId, {
-        currentOrderId: null,
-        isBusy: false,
-        isAvailable: true,
-      }, { session });
-
-      try {
-        const { setRiderMeta, getRiderMeta } = await import("../../helperFns/deliveryRiderFns.js");
-        const meta = await getRiderMeta(order.deliveryRiderId.toString());
-        await setRiderMeta(order.deliveryRiderId.toString(), meta?.zoneId || 'global', {
-          isBusy: "false",
-          assignedOrderId: "",
-        });
-      } catch (redisErr) {
-        console.error("Redis meta cleanup error in verifyFinalPayment (non-fatal):", redisErr);
-      }
-    }
-
-    await order.save({ session });
-    
-    await logAuditEvent({
-      action: "PAYMENT_SUCCESS",
-      message: `Final payment of ₹${order.finalBilling.totalPayable} verified successfully for order #${order._id.toString().slice(-5).toUpperCase()}`,
-      status: "success",
-      orderId: order._id,
-      userId,
-      merchantId: order.merchantId,
-      details: {
-        razorpay_order_id,
-        razorpay_payment_id,
-        allItemsAccepted,
-      },
-      req,
-    });
-    
-    await session.commitTransaction();
-    session.endSession();
-
-    // Record offer usage idempotently for any offers applied to this order
-    if (order.appliedOffers && order.appliedOffers.length > 0) {
-      const orderModelName = order.constructor?.modelName || 'Order';
-      for (const offer of order.appliedOffers) {
-        if (offer.offerId) {
-          recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
-            console.error('Offer usage recording error in verifyFinalPayment (non-fatal):', err.message)
-          );
-        }
-      }
-    }
-
-    // === SETTLE WALLETS FOR MERCHANT, RIDER, ADMIN ===
-    // Import dynamically to avoid circular dependencies if any
-    const { settleOrder } = await import("../../helperFns/orderSettlement.js");
-    // Run settlement asynchronously without passing the session so it doesn't abort the main payment flow
-    settleOrder(order).catch(err => {
-      console.error("Settlement failed asynchronously:", err);
-    });
-
-    const io = getIO();
-    emitOrderUpdate(io, orderId, order);
-
-    // 📱 Customer notification: "Payment Confirmed" (selective milestone #3)
-    notifyOrderEvent("customer", "payment_confirmed", {
-      userId: order.userId,
-      orderId: order._id,
-    });
-
-    if (allItemsAccepted) {
-      // 📱 Customer notification: "Order Complete" (selective milestone #4 — final)
-      notifyOrderEvent("customer", "delivery_complete", {
-        userId: order.userId,
-        orderId: order._id,
-      });
-    } else if (order.deliveryRiderId) {
-      // 📱 Rider notification: "Head back to merchant with returns"
-      notifyOrderEvent("rider", "return_started", {
-        riderId: order.deliveryRiderId,
-        orderId: order._id,
-      });
-    }
+    const allItemsAccepted = result.allItemsAccepted ?? returnedItems.length === 0;
 
     return res.status(200).json({
       success: true,
-      message: allItemsAccepted
-        ? "Payment confirmed! Your order is complete."
-        : "Payment confirmed. Rider will now return the remaining items.",
-      orderId: order._id,
+      message: !result.finalized
+        ? "Payment already verified"
+        : allItemsAccepted
+          ? "Payment confirmed! Your order is complete."
+          : "Payment confirmed. Rider will now return the remaining items.",
+      orderId: finalOrder._id,
       hasReturnItems: !allItemsAccepted,
-      stockWarnings: stockUpdateErrors.length > 0 ? stockUpdateErrors : undefined,
+      stockWarnings: result.stockWarnings?.length > 0 ? result.stockWarnings : undefined,
     });
   } catch (error) {
     console.error("Verify Final Payment Error:", error);
-    await session.abortTransaction();
-    session.endSession();
-    return res.status(500).json({ 
-      message: "Server error", 
+    return res.status(500).json({
+      message: "Server error",
       error: error.message,
-      stack: process.env.NODE_ENV === 'development' ? error.stack : undefined 
+      stack: process.env.NODE_ENV === 'development' ? error.stack : undefined,
     });
   }
 };

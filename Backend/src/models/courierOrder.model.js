@@ -71,6 +71,7 @@ const CourierOrderSchema = new mongoose.Schema({
   orderStatus: {
     type: String,
     enum: [
+      'pending',
       'placed',
       'confirmed',
       'packed',
@@ -139,6 +140,12 @@ const CourierOrderSchema = new mongoose.Schema({
   },
   razorpayOrderId: { type: String, default: null },
   razorpayPaymentId: { type: String, default: null },
+  // Last failed payment attempt (Razorpay payment.failed). The Razorpay order stays payable, so this
+  // does not change paymentStatus; it is cleared when a payment succeeds.
+  paymentFailure: {
+    code: String, description: String, reason: String, step: String, source: String,
+    paymentId: String, at: Date,
+  },
   settlementStatus: {
     type: String,
     enum: ['unsettled', 'settled', 'failed'],

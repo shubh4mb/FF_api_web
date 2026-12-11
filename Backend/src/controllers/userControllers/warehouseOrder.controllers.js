@@ -1,4 +1,4 @@
-import { finalizeUpfrontPayment } from '../../helperFns/paymentFinalizer.js';
+import { finalizeUpfrontPayment, finalizeCourierPayment } from '../../helperFns/paymentFinalizer.js';
 import Order from '../../models/order.model.js';
 import CourierOrder from '../../models/courierOrder.model.js';
 import ProductFlat from '../../models/productFlat.model.js';
@@ -692,59 +692,17 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
     return res.status(200).json({ success: true, orderId: order._id, orderStatus: result.order?.orderStatus ?? 'placed' });
   }
 
-  order.razorpayPaymentId = razorpayPaymentId;
-  order.paymentStatus = isCourier ? 'paid' : 'delivery_fee_paid';
-  order.orderStatus = 'placed';
-  await order.save();
-
-  // Auto-record Inflow in Unified Transaction Ledger
-  try {
-    const { recordTransaction } = await import('../../helperFns/transactionHelper.js');
-    const paymentAmount = isCourier
-      ? (order.totalPayable ?? order.finalBilling?.totalPayable ?? order.totalAmount ?? 0)
-      : (order.deliveryCharge || 0);
-
-    if (paymentAmount > 0) {
-      await recordTransaction({
-        amount: paymentAmount,
-        type: 'credit',
-        category: 'customer_payment',
-        source: 'system_razorpay',
-        status: 'completed',
-        paymentMethod: 'razorpay',
-        referenceNumber: razorpayPaymentId || null,
-        recipientType: 'user',
-        recipientId: order.userId,
-        recipientDetails: {
-          name: order.deliveryLocation?.name || '',
-          phone: order.deliveryLocation?.phone || '',
-        },
-        orderId: order._id,
-        orderModel: orderModelName,
-        notes: `Customer payment collected for Warehouse Order #${order._id.toString().slice(-6).toUpperCase()} (${isCourier ? 'courier' : 'try_and_buy'})`,
-      });
-    }
-  } catch (txnLedgerErr) {
-    console.warn('Could not log warehouse order payment to transaction ledger:', txnLedgerErr.message);
+  const result = await finalizeCourierPayment({
+    razorpayOrderId: order.razorpayOrderId || razorpayOrderId,
+    paymentId: razorpayPaymentId,
+    userId: order.userId,
+    source: 'client_verify',
+  });
+  if (!result.finalized && result.reason === 'cancelled') {
+    throw new ApiError(409, 'This order was cancelled. Any amount charged will be refunded.');
   }
-
-  try {
-    const io = getIO();
-    notifyWarehouse(io, order.warehouseId, order.toObject ? order.toObject() : order);
-  } catch (err) {
-    console.error("Failed to notify warehouse via socket:", err);
-  }
-
-  // 📱 WhatsApp Admin Alert
-  sendOrderAlertToWhatsApp({
-    orderDoc: order,
-    orderType: isCourier ? 'warehouse_courier' : 'warehouse',
-  }).catch((err) =>
-    console.error('[WhatsApp Alert] Warehouse payment verify error:', err.message)
-  );
-
-
-  return res.status(200).json({ success: true, orderId: order._id, orderStatus: order.orderStatus });
+  const finalizedOrder = result.orders?.find(o => String(o._id) === String(order._id)) || result.orders?.[0] || order;
+  return res.status(200).json({ success: true, orderId: order._id, orderStatus: finalizedOrder.orderStatus ?? 'placed' });
 });
 
 /**

@@ -18,3 +18,45 @@ export function describeFailure(payment = {}, source = "webhook") {
     at: new Date(),
   };
 }
+
+/** Whether an Order is awaiting its post-trial final payment rather than the upfront delivery fee. */
+export function isFinalOrderPayment(order) {
+  return Boolean(order && order.paymentStatus === "delivery_fee_paid" && Number(order.finalBilling?.totalPayable) > 0);
+}
+
+/**
+ * Normalize an Order or CourierOrder into the payment-status payload expected by the app.
+ * @param {object} order
+ * @param {'upfront'|'final'|'courier'} kind
+ */
+export function formatPaymentStatusResponse(order, kind = "upfront") {
+  const paid =
+    kind === "upfront"
+      ? ["delivery_fee_paid", "paid"].includes(order.paymentStatus)
+      : order.paymentStatus === "paid";
+
+  const state = paid
+    ? "paid"
+    : order.orderStatus === "cancelled"
+      ? "cancelled"
+      : order.paymentFailure?.at
+        ? "failed"
+        : "pending";
+
+  const failure = paid || !order.paymentFailure
+    ? null
+    : {
+        code: order.paymentFailure.code,
+        description: order.paymentFailure.description,
+        reason: order.paymentFailure.reason,
+      };
+
+  return {
+    orderId: order._id,
+    paid,
+    paymentStatus: order.paymentStatus,
+    orderStatus: order.orderStatus,
+    state,
+    failure,
+  };
+}

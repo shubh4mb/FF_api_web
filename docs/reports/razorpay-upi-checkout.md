@@ -98,3 +98,21 @@ Only by luck. The cart was cleared in `verifyPayment`, which runs only if the ap
 - It also still needs polling as a fallback, so it would be extra code, not less.
 - The app already has Socket.IO, but it is unauthenticated and leaks order payloads (security findings S1, S8-S10), so it should not carry payment state either.
 - Revisit only if payment confirmation ever needs more than ~20 s or the order volume makes the polling visible in metrics.
+
+## 7. All 3 Native Razorpay Flows & Device Test Guide (updated 2026-12-11)
+
+All three online checkout flows now use `openRazorpayCheckout` (`react-native-razorpay` 3.0.0) paired with atomic, idempotent backend finalizers (`Backend/src/helperFns/paymentFinalizer.js`) and server reconcile polling (`api/orders.ts` + `utils/upfrontPayment.ts`):
+
+| Flow | App Entry & Helper | Backend Finalizer & Verify | Status / Reconcile Endpoint |
+|---|---|---|---|
+| **1. Upfront Try & Buy** | `app/(app)/cart.tsx` & `checkout.tsx` → `payUpfront` | `finalizeUpfrontPayment` (`verifyPayment`, `verifyWarehousePayment`, webhook) | `GET /user/order/:orderId/payment-status?kind=upfront` |
+| **2. Courier Checkout** | `app/(app)/checkout.tsx?type=courier` → `payCourier` | `finalizeCourierPayment` (`verifyCourierOrderPayment`, `verifyWarehousePayment` courier branch, webhook; claims each `CourierOrder` sharing one `razorpayOrderId`) | `GET /courier/orders/:orderId/payment-status` (or `?kind=courier`) |
+| **3. Post-Trial Final Payment** | `app/(app)/order-tracking.tsx` (`handleSubmitSelection`) → `payFinal` | `finalizeFinalPayment` (`verifyFinalPayment`, webhook via `isFinalOrderPayment`) | `GET /user/order/:orderId/payment-status?kind=final` |
+
+### Local / Device Test Matrix
+- **Precondition:** For Flow 1, ensure `upfrontPayable > ₹0` (add a tip or deactivate auto-applied `FREEDELIVERY` in dev DB so `isFreeOrder` is false). With `rzp_test_` keys, Razorpay runs in Test Mode (`success@razorpay`); real UPI app-switch (PhonePe/GPay/Paytm) requires `rzp_live_` keys with UPI Intent enabled on the Razorpay account.
+- **Per-flow checks:**
+  1. **Cancel / dismiss:** Backing out of Razorpay (or inside a UPI app) leaves the order recoverable (`pending` / `delivery_fee_paid`) with no false error popup.
+  2. **Success:** Verify updates state once, clears only the paid merchant's/warehouse's items from `Cart` / `CourierCart`, deducts stock once (kept items only on final payment), and settles/notifies once.
+  3. **Race & app-kill recovery:** Webhook arriving before or after client verify is a safe no-op; killed/offline verify recovers via `waitForPayment` polling.
+- **Cleanup after device testing passes:** Delete `FlashFitsv2/components/common/RazorpayWebView.tsx`, bump version to `1.2.0`, and cut store builds.
