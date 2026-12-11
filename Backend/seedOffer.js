@@ -6,7 +6,12 @@ import Offer from './src/models/offer.model.js';
 
 (async () => {
     try {
-        await mongoose.connect(process.env.MONGO_URI);
+        const uri = process.env.MONGODB_URI || process.env.MONGO_URI;
+        if (!uri) {
+            console.error('No MONGODB_URI or MONGO_URI found in environment.');
+            process.exit(1);
+        }
+        await mongoose.connect(uri);
         const existing = await Offer.findOne({ type: 'FIRST_TIME_USER', freeDelivery: true });
         if(!existing){
             await Offer.create({
