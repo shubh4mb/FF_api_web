@@ -40,14 +40,17 @@ const CourierOrderSchema = new mongoose.Schema({
   deliveryTip: { type: Number, default: 0 },
   discount: { type: Number, default: 0 },
   totalPayable: { type: Number, required: true },
+  couponCode: { type: String, default: null },
 
   appliedOffers: [{
     offerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Offer' },
     title: String,
+    couponCode: { type: String, default: null },
     scope: { type: String, enum: ['admin', 'merchant'] },
     discountType: { type: String, enum: ['flat', 'percentage'] },
     discountValue: Number,
     discountApplied: Number,
+    freeDelivery: { type: Boolean, default: false },
   }],
 
   deliveryLocation: {
@@ -71,12 +74,14 @@ const CourierOrderSchema = new mongoose.Schema({
   orderStatus: {
     type: String,
     enum: [
+      'pending',
       'placed',
       'confirmed',
       'packed',
       'shipped',
       'delivered',
       'cancelled',
+      'rejected',
       'returned'
     ],
     default: 'placed'

@@ -20,7 +20,11 @@ import { isBackendInTestMode } from '../../helperFns/testModeHelper.js';
 import { LIVE_WAREHOUSE_QUERY } from '../../helperFns/nearbyStoreHelper.js';
 import { sendOrderAlertToWhatsApp } from '../../services/whatsapp.service.js';
 import { sendOrderAlertToTelegram } from '../../services/telegramBot.service.js';
-import { findBestOffers, recordOfferUsage } from '../../services/offerEngine.js';
+import {
+  findBestOffers,
+  recordOfferUsage,
+  clearConsumedCartOffersAfterOrder,
+} from '../../services/offerEngine.js';
 import { sanitizeOrderForCustomer } from '../../helperFns/riderOrderFlowHelper.js';
 
 
@@ -266,6 +270,9 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
       title: o.title,
       description: o.description,
       couponCode: o.couponCode || null,
+      type: o.type,
+      requiresCoupon: Boolean(o.requiresCoupon),
+      autoApply: Boolean(o.autoApply),
       scope: o.scope || 'admin',
       discountType: o.discountType,
       discountValue: o.discountValue,
@@ -358,9 +365,11 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
   // Record offer usage idempotently
   for (const offer of appliedOffers) {
     if (offer.offerId) {
-      recordOfferUsage(userId, offer.offerId, pendingOrder._id, 'Order', offer.discountApplied || 0).catch(err =>
-        console.error('[Warehouse TB] Offer usage error (non-blocking):', err.message)
-      );
+      try {
+        await recordOfferUsage(userId, offer.offerId, pendingOrder._id, 'Order', offer.discountApplied || 0);
+      } catch (err) {
+        console.error('[Warehouse TB] Offer usage error (non-blocking):', err.message);
+      }
     }
   }
 
@@ -390,6 +399,11 @@ export const createWarehouseTBOrder = asyncHandler(async (req, res) => {
       }
     }
   );
+  try {
+    await clearConsumedCartOffersAfterOrder({ CartModel: Cart, userId });
+  } catch (cartCleanupErr) {
+    console.error('[Warehouse TB] Cart offer cleanup error (non-blocking):', cartCleanupErr.message);
+  }
 
   // ── Notify Warehouse via socket ──
   try {
@@ -468,6 +482,8 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
   let totalAmount = 0;
   const orderItems = [];
   const involvedMerchantSet = new Set();
+  const brandTotals = {};
+  const enrichedOfferItems = [];
 
   for (const cartItem of warehouseItems) {
     let whProduct = await ProductFlat.findOne({
@@ -525,7 +541,19 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     }
 
     const itemMerchantId = whProduct.merchantId || whProduct.sourceMerchantId || null;
-    if (itemMerchantId) involvedMerchantSet.add(itemMerchantId.toString());
+    if (itemMerchantId) {
+      const mStr = itemMerchantId.toString();
+      involvedMerchantSet.add(mStr);
+      brandTotals[mStr] = (brandTotals[mStr] || 0) + (whProduct.price * cartItem.quantity);
+    }
+
+    enrichedOfferItems.push({
+      productId: whProduct,
+      variantId: cartItem.variantId,
+      price: whProduct.price,
+      quantity: cartItem.quantity,
+      merchantId: itemMerchantId,
+    });
 
     totalAmount += whProduct.price * cartItem.quantity;
     orderItems.push({
@@ -552,13 +580,48 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
   const sourceMerchantId = firstProduct?.merchantId || firstProduct?.sourceMerchantId || involvedMerchantIds[0] || warehouse._id;
   const sourceMerchant = await Merchant.findById(sourceMerchantId).lean();
 
-  const totalPayable = totalAmount + deliveryCharge;
+  let appliedOffers = [];
+  let totalDiscount = 0;
+  let freeDelivery = false;
+  try {
+    const merchantTotals = { flashmart: totalAmount, ...brandTotals };
+    const offerResult = await findBestOffers(
+      userId,
+      {
+        items: enrichedOfferItems,
+        subtotal: totalAmount,
+        merchantTotals,
+        totalDeliveryCharge: deliveryCharge,
+        totalReturnCharge: 0,
+      },
+      cart.couponCode || null,
+      cart.selectedOffers || [],
+      'courier'
+    );
+    totalDiscount = offerResult.totalDiscount || 0;
+    freeDelivery = Boolean(offerResult.freeDelivery);
+    appliedOffers = (offerResult.appliedOffers || []).map(o => ({
+      offerId: o._id,
+      title: o.title,
+      couponCode: o.couponCode || null,
+      scope: o.scope || 'admin',
+      discountType: o.discountType,
+      discountValue: o.discountValue,
+      discountApplied: o.discountAmount || 0,
+      freeDelivery: Boolean(o.freeDelivery),
+    }));
+  } catch (offerErr) {
+    console.error('[Warehouse Courier] Offer engine error (non-blocking):', offerErr.message);
+  }
+
+  const effectiveDeliveryCharge = freeDelivery ? 0 : deliveryCharge;
+  const totalPayable = Math.max(0, Math.round(totalAmount - totalDiscount + effectiveDeliveryCharge));
 
   // Create Razorpay order
   let razorpayOrderId = `free_courier_${Date.now()}`;
   let paymentStatus = 'paid';
 
-  if (paymentMethod === 'online') {
+  if (paymentMethod === 'online' && totalPayable > 0) {
     const razorpayOrder = await razorpay.orders.create({
       amount: totalPayable * 100,
       currency: 'INR',
@@ -582,8 +645,11 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     warehouseDetails: { name: warehouse.name, code: warehouse.code },
     items: orderItems,
     totalAmount,
-    deliveryCharge,
+    discount: totalDiscount,
+    deliveryCharge: effectiveDeliveryCharge,
     totalPayable,
+    couponCode: cart.couponCode || null,
+    appliedOffers,
     commissionRate,
     commissionAmount,
     merchantPayout,
@@ -600,7 +666,7 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
       country: deliveryAddress.country,
       coordinates: deliveryAddress.location.coordinates,
     },
-    orderStatus: paymentMethod === 'cod' ? 'placed' : 'pending',
+    orderStatus: paymentStatus === 'paid' ? 'placed' : 'pending',
     paymentStatus,
     paymentMethod,
     razorpayOrderId,
@@ -616,8 +682,18 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  // Clear from courier cart if placed (e.g. COD)
-  if (paymentMethod === 'cod') {
+  // Record offer usage & clear courier cart once payment is already finalized (COD or ₹0 order)
+  if (paymentStatus === 'paid') {
+    for (const offer of appliedOffers) {
+      if (offer.offerId) {
+        try {
+          await recordOfferUsage(userId, offer.offerId, order._id, 'CourierOrder', offer.discountApplied || 0);
+        } catch (err) {
+          console.error('[Warehouse Courier] Offer usage error (non-blocking):', err.message);
+        }
+      }
+    }
+
     await CourierCart.updateOne(
       { userId },
       {
@@ -631,6 +707,11 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
         }
       }
     );
+    try {
+      await clearConsumedCartOffersAfterOrder({ CartModel: CourierCart, userId });
+    } catch (cartCleanupErr) {
+      console.error('[Warehouse Courier] Cart offer cleanup error (non-blocking):', cartCleanupErr.message);
+    }
   }
 
   if (order.orderStatus === 'placed') {
@@ -656,7 +737,7 @@ export const createWarehouseCourierOrder = asyncHandler(async (req, res) => {
     orderId: order._id,
     razorpayOrderId,
     totalAmount,
-    deliveryCharge,
+    deliveryCharge: effectiveDeliveryCharge,
     totalPayable,
     commissionRate,
   });
@@ -697,6 +778,29 @@ export const verifyWarehousePayment = asyncHandler(async (req, res) => {
   order.paymentStatus = isCourier ? 'paid' : 'delivery_fee_paid';
   order.orderStatus = 'placed';
   await order.save();
+
+  // Record offer usage & clean up cart now that payment succeeded
+  for (const offer of (order.appliedOffers || [])) {
+    if (offer.offerId) {
+      try {
+        await recordOfferUsage(order.userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0);
+      } catch (err) {
+        console.error('[Warehouse Verify] Offer usage error (non-blocking):', err.message);
+      }
+    }
+  }
+
+  if (isCourier) {
+    try {
+      await CourierCart.updateOne(
+        { userId: order.userId },
+        { $pull: { items: { source: 'warehouse', warehouseId: order.warehouseId } } }
+      );
+      await clearConsumedCartOffersAfterOrder({ CartModel: CourierCart, userId: order.userId });
+    } catch (cartErr) {
+      console.error('[Warehouse Verify] CourierCart cleanup error (non-blocking):', cartErr.message);
+    }
+  }
 
   // Auto-record Inflow in Unified Transaction Ledger
   try {

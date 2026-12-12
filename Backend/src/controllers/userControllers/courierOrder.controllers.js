@@ -7,7 +7,13 @@ import { generateColorVariantId } from "../../utils/variantAdapter.js";
 import mongoose from "mongoose";
 import crypto from "crypto";
 import razorpay from "../../config/RazorPay.js";
-import { findBestOffers, recordOfferUsage, revertOfferUsage, getApplicableAmount } from '../../services/offerEngine.js';
+import {
+  findBestOffers,
+  recordOfferUsage,
+  revertOfferUsage,
+  getApplicableAmount,
+  clearConsumedCartOffersAfterOrder,
+} from '../../services/offerEngine.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { logAuditEvent } from "../../utils/auditLogger.js";
 import AppConfig from "../../models/appConfig.model.js";
@@ -19,6 +25,26 @@ import { notifyMerchant } from "../../sockets/merchant.socket.js";
 
 
 const COURIER_DELIVERY_CHARGE = 40;
+
+const recordCourierCheckoutOfferUsages = async (userId, orders = []) => {
+  if (!userId || !orders || orders.length === 0) return;
+  const primaryOrder = orders[0];
+  const uniqueOffers = new Map();
+  for (const order of orders) {
+    for (const offer of (order.appliedOffers || [])) {
+      if (!offer?.offerId) continue;
+      const key = offer.offerId.toString();
+      const prev = uniqueOffers.get(key);
+      uniqueOffers.set(key, {
+        offerId: offer.offerId,
+        discountApplied: (prev?.discountApplied || 0) + (offer.discountApplied || 0),
+      });
+    }
+  }
+  for (const entry of uniqueOffers.values()) {
+    await recordOfferUsage(userId, entry.offerId, primaryOrder._id, 'CourierOrder', entry.discountApplied);
+  }
+};
 
 /**
  * 1. Initiate Courier Order — creates a real Razorpay order
@@ -186,17 +212,21 @@ export const initiateCourierOrder = async (req, res) => {
           if (offer.scope === 'merchant' && offer.merchantId?.toString() === merchantId.toString()) {
             distributedDiscount = offer.discountAmount;
           } else if (offer.scope === 'admin') {
-            distributedDiscount = Math.round((totalAmount / globalSubtotal) * offer.discountAmount);
+            distributedDiscount = globalSubtotal > 0
+              ? Math.round((totalAmount / globalSubtotal) * offer.discountAmount)
+              : 0;
           }
 
-          if (distributedDiscount > 0) {
+          if (distributedDiscount > 0 || offer.freeDelivery) {
             appliedOffers.push({
               offerId: offer._id,
               title: offer.title,
+              couponCode: offer.couponCode || null,
               scope: offer.scope,
               discountType: offer.discountType,
               discountValue: offer.discountValue,
               discountApplied: distributedDiscount,
+              freeDelivery: Boolean(offer.freeDelivery),
             });
             offerDiscount += distributedDiscount;
           }
@@ -243,10 +273,11 @@ export const initiateCourierOrder = async (req, res) => {
       items: orderItems,
       totalAmount,
       discount: offerDiscount,
-      deliveryCharge: COURIER_DELIVERY_CHARGE,
+      deliveryCharge: finalDeliveryCharge,
       serviceGST,
       deliveryTip: tipAmount,
       totalPayable,
+      couponCode: cart.couponCode || null,
       appliedOffers,
       deliveryLocation: {
         name: deliveryAddress.name,
@@ -265,7 +296,7 @@ export const initiateCourierOrder = async (req, res) => {
       },
       razorpayOrderId,
       paymentStatus,
-      orderStatus: paymentStatus === 'paid' ? 'confirmed' : 'placed',
+      orderStatus: paymentStatus === 'paid' ? 'confirmed' : 'pending',
     });
 
     await courierOrder.save();
@@ -301,29 +332,26 @@ export const initiateCourierOrder = async (req, res) => {
       req,
     });
 
-    // === RECORD OFFER USAGE ===
-    try {
-      for (const offer of appliedOffers) {
-        await recordOfferUsage(
-          userId,
-          offer.offerId,
-          courierOrder._id,
-          'CourierOrder',
-          offer.discountApplied
-        );
-      }
-    } catch (usageErr) {
-      console.error('Offer usage recording error (non-blocking):', usageErr.message);
-    }
-
-    // If free order, clear cart immediately
+    // Only record offer usage & clear cart once payment is finalized (free order).
+    // For Razorpay orders, usage is recorded upon verification/webhook so abandoned checkouts never consume limits.
     if (paymentStatus === 'paid') {
+      try {
+        await recordCourierCheckoutOfferUsages(userId, [courierOrder]);
+      } catch (usageErr) {
+        console.error('Offer usage recording error (non-blocking):', usageErr.message);
+      }
+
       const cartDoc = await CourierCart.findOne({ userId });
       if (cartDoc) {
         cartDoc.items = cartDoc.items.filter(
           item => item.merchantId.toString() !== merchantId.toString()
         );
         await cartDoc.save();
+        try {
+          await clearConsumedCartOffersAfterOrder({ CartModel: CourierCart, userId });
+        } catch (cartCleanupErr) {
+          console.error('Courier cart offer cleanup error (non-blocking):', cartCleanupErr.message);
+        }
       }
     }
 
@@ -519,6 +547,7 @@ export const initiateCourierCheckout = async (req, res) => {
       }
 
       // Distribute coupon/offer discount proportionally
+      const isFirst = index === 0;
       let offerDiscount = 0;
       const appliedOffers = [];
 
@@ -549,14 +578,16 @@ export const initiateCourierCheckout = async (req, res) => {
             }
           }
 
-          if (distributedDiscount > 0) {
+          if (distributedDiscount > 0 || (isFirst && offer.freeDelivery)) {
             appliedOffers.push({
               offerId: offer._id,
               title: offer.title,
+              couponCode: offer.couponCode || null,
               scope: offer.scope,
               discountType: offer.discountType,
               discountValue: offer.discountValue,
               discountApplied: distributedDiscount,
+              freeDelivery: Boolean(offer.freeDelivery),
             });
             offerDiscount += distributedDiscount;
           }
@@ -567,7 +598,6 @@ export const initiateCourierCheckout = async (req, res) => {
       offerDiscount = Math.min(offerDiscount, totalAmount);
 
       // First merchant order gets the tip and the delivery fee (if not free)
-      const isFirst = index === 0;
       const merchantDeliveryCharge = offerFreeDelivery ? 0 : (isFirst ? 40 : 0);
       const merchantTip = isFirst ? Math.max(0, Number(deliveryTip) || 0) : 0;
       const serviceGST = 0;
@@ -589,6 +619,7 @@ export const initiateCourierCheckout = async (req, res) => {
         serviceGST,
         deliveryTip: merchantTip,
         totalPayable,
+        couponCode: cart.couponCode || null,
         appliedOffers,
         deliveryLocation: {
           name: deliveryAddress.name,
@@ -607,26 +638,11 @@ export const initiateCourierCheckout = async (req, res) => {
         },
         razorpayOrderId: grandRazorpayOrderId,
         paymentStatus,
-        orderStatus: 'placed',
+        orderStatus: 'pending',
       });
 
       await courierOrder.save();
       createdOrders.push(courierOrder);
-
-      // Record offer usages
-      try {
-        for (const offer of appliedOffers) {
-          await recordOfferUsage(
-            userId,
-            offer.offerId,
-            courierOrder._id,
-            'CourierOrder',
-            offer.discountApplied
-          );
-        }
-      } catch (usageErr) {
-        console.error('Offer usage recording error (non-blocking):', usageErr.message);
-      }
     }
 
     grandTotalPayable = Math.round(grandTotalPayable);
@@ -646,14 +662,14 @@ export const initiateCourierCheckout = async (req, res) => {
       // Update all orders with the real Razorpay Order ID
       for (const order of createdOrders) {
         order.razorpayOrderId = finalRazorpayOrderId;
-        order.orderStatus = 'placed';
         await order.save();
       }
     } else {
-      // Free order
+      // Free order — record usage once across the checkout batch and confirm orders
       paymentStatus = 'paid';
+      finalRazorpayOrderId = `free_courier_${Date.now()}`;
       for (const order of createdOrders) {
-        order.razorpayOrderId = `free_courier_${Date.now()}`;
+        order.razorpayOrderId = finalRazorpayOrderId;
         order.paymentStatus = 'paid';
         order.orderStatus = 'confirmed';
         await order.save();
@@ -677,6 +693,11 @@ export const initiateCourierCheckout = async (req, res) => {
           .catch((err) => console.error("[Invoice] Free courier invoice email error:", err.message));
       }
 
+      try {
+        await recordCourierCheckoutOfferUsages(userId, createdOrders);
+      } catch (usageErr) {
+        console.error('Offer usage recording error (non-blocking):', usageErr.message);
+      }
 
       // Clear courier cart
       const cartDoc = await CourierCart.findOne({ userId });
@@ -822,6 +843,14 @@ export const verifyCourierOrderPayment = async (req, res) => {
 
     await session.commitTransaction();
     session.endSession();
+
+    // Record offer usage once for this verified checkout batch & clean up remaining cart offers
+    try {
+      await recordCourierCheckoutOfferUsages(userId, orders);
+      await clearConsumedCartOffersAfterOrder({ CartModel: CourierCart, userId });
+    } catch (usageErr) {
+      console.error('Offer usage/cleanup error after verifyCourierOrderPayment (non-blocking):', usageErr.message);
+    }
 
     // 📱 WhatsApp Admin Alert & Merchant Real-Time Alert
     for (const order of orders) {
@@ -986,10 +1015,18 @@ export const updateCourierOrderStatus = async (req, res) => {
       return res.status(403).json({ success: false, message: "Forbidden: You do not own this order" });
     }
 
+    const prevStatus = order.orderStatus;
     order.orderStatus = status;
     // Sync customer delivery status if applicable
     if (['shipped', 'delivered', 'cancelled'].includes(status)) {
       order.customerDeliveryStatus = status;
+    }
+    if (status === 'cancelled' && prevStatus !== 'cancelled') {
+      try {
+        await revertOfferUsage(order._id);
+      } catch (offerRevertErr) {
+        console.error('Error reverting offer usage during merchant courier cancellation:', offerRevertErr);
+      }
     }
     if (status === 'delivered') {
       order.deliveredAt = new Date();
@@ -1479,6 +1516,14 @@ export const updateCourierOrderReturnStatus = async (req, res) => {
     await order.save({ session });
     await session.commitTransaction();
     session.endSession();
+
+    // Record offer usage once for this verified checkout batch & clean up remaining cart offers
+    try {
+      await recordCourierCheckoutOfferUsages(userId, orders);
+      await clearConsumedCartOffersAfterOrder({ CartModel: CourierCart, userId });
+    } catch (usageErr) {
+      console.error('Offer usage/cleanup error after verifyCourierOrderPayment (non-blocking):', usageErr.message);
+    }
 
     return res.status(200).json({ success: true, message: `Return status updated to ${status}`, order });
 

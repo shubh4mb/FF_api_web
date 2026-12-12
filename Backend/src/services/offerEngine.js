@@ -13,28 +13,102 @@ import fs from 'fs';
  *   Within each scope, only the best (highest discount) applies.
  */
 
+const isActiveOrderForOfferStats = (order) =>
+  Boolean(
+    order &&
+      !['cancelled', 'rejected', 'pending'].includes(order.orderStatus) &&
+      order.paymentStatus !== 'failed'
+  );
+
+const isActiveCourierOrderForOfferStats = (order) =>
+  Boolean(
+    order &&
+      !['cancelled', 'rejected', 'pending'].includes(order.orderStatus) &&
+      !['pending', 'failed'].includes(order.paymentStatus)
+  );
+
 // ────────────────────────────────────────
 // Check if a user is a first-time buyer
 // ────────────────────────────────────────
 export const isFirstTimeUser = async (userId) => {
   const orderCount = await Order.countDocuments({
     userId,
-    orderStatus: { $nin: ['cancelled', 'rejected'] },
+    orderStatus: { $nin: ['cancelled', 'rejected', 'pending'] },
+    paymentStatus: { $ne: 'failed' },
   });
   if (orderCount > 0) return false;
 
   const courierCount = await CourierOrder.countDocuments({
     userId,
-    orderStatus: { $nin: ['cancelled'] },
+    orderStatus: { $nin: ['cancelled', 'rejected', 'pending'] },
+    paymentStatus: { $nin: ['pending', 'failed'] },
   });
   return courierCount === 0;
 };
 
 // ────────────────────────────────────────
-// Get user's usage count for an offer
+// Get user's active usage count for an offer (ignores cancelled, rejected, and unpaid abandoned orders)
 // ────────────────────────────────────────
-export const getUserOfferUsage = async (userId, offerId) => {
-  return OfferUsage.countDocuments({ userId, offerId });
+export const getUserOfferUsage = async (userId, offerId, { excludeOrderId = null } = {}) => {
+  const filter = { userId, offerId };
+  if (excludeOrderId) {
+    filter.orderId = { $ne: excludeOrderId };
+  }
+
+  const rawCount = await OfferUsage.countDocuments(filter);
+  if (rawCount === 0) return 0;
+
+  const usages = await OfferUsage.find(filter).select('orderId orderModel').lean();
+  if (!usages || usages.length === 0) return 0;
+
+  const orderIds = [];
+  const courierOrderIds = [];
+  for (const u of usages) {
+    if (!u?.orderId) continue;
+    if (u.orderModel === 'CourierOrder') {
+      courierOrderIds.push(u.orderId);
+    } else {
+      orderIds.push(u.orderId);
+    }
+  }
+
+  const [orders, courierOrders] = await Promise.all([
+    orderIds.length > 0
+      ? Order.find({ _id: { $in: orderIds } }).select('_id orderStatus paymentStatus').lean()
+      : Promise.resolve([]),
+    courierOrderIds.length > 0
+      ? CourierOrder.find({ _id: { $in: courierOrderIds } })
+          .select('_id orderStatus paymentStatus razorpayOrderId')
+          .lean()
+      : Promise.resolve([]),
+  ]);
+
+  const orderMap = new Map(orders.map((o) => [o._id.toString(), o]));
+  const courierMap = new Map(courierOrders.map((o) => [o._id.toString(), o]));
+
+  let activeCount = 0;
+  const seenCourierBatches = new Set();
+
+  for (const u of usages) {
+    const oid = u?.orderId?.toString();
+    if (!oid) continue;
+
+    if (u.orderModel === 'CourierOrder') {
+      const cOrder = courierMap.get(oid);
+      if (!isActiveCourierOrderForOfferStats(cOrder)) continue;
+      // Deduplicate multi-merchant courier orders created in a single checkout session
+      const batchKey = cOrder.razorpayOrderId || oid;
+      if (seenCourierBatches.has(batchKey)) continue;
+      seenCourierBatches.add(batchKey);
+      activeCount += 1;
+    } else {
+      const order = orderMap.get(oid);
+      if (!isActiveOrderForOfferStats(order)) continue;
+      activeCount += 1;
+    }
+  }
+
+  return activeCount;
 };
 
 // ────────────────────────────────────────
@@ -139,7 +213,7 @@ export const validateOfferEligibility = async (
   offer,
   userId,
   cartContext,
-  { skipCartItemCheck = false } = {}
+  { skipCartItemCheck = false, excludeOrderId = null } = {}
 ) => {
   const now = new Date();
 
@@ -155,7 +229,7 @@ export const validateOfferEligibility = async (
 
   // 3. Per-user usage limit
   if (userId && offer.maxUsagePerUser) {
-    const userUsage = await getUserOfferUsage(userId, offer._id);
+    const userUsage = await getUserOfferUsage(userId, offer._id, { excludeOrderId });
     if (userUsage >= offer.maxUsagePerUser) {
       return { eligible: false, reason: 'You have already used this offer' };
     }
@@ -357,9 +431,23 @@ export const findBestOffers = async (userId, cartContext, couponCode = null, sel
     validOffers.push(processedOffer);
   }
 
+  const appendStackableDeliveryOffer = (targetOffers, deliveryCandidates) => {
+    if (!deliveryCandidates.length) return;
+    const stackableDelivery = deliveryCandidates.filter(o => o.stackable !== false && !o.isExclusive);
+    if (!stackableDelivery.length) return;
+    const sortedDelivery = [...stackableDelivery].sort((a, b) => (b.totalValue || 0) - (a.totalValue || 0));
+    if (!targetOffers.find(o => o._id.toString() === sortedDelivery[0]._id.toString())) {
+      targetOffers.push(sortedDelivery[0]);
+    }
+  };
+
   // --- AUTO-APPLY QUALIFYING STORE OFFERS + EXPLICIT COUPONS ---
   let winningOffers = [];
   let availableOffers = [...validOffers]; // Return all that are eligible
+
+  const autoQualifyingOffers = validOffers.filter(o => o.autoApply || !o.requiresCoupon);
+  const deliveryOffers = autoQualifyingOffers.filter(o => o.benefitType === 'DELIVERY' || o.freeDelivery || o.type === 'FREE_DELIVERY');
+  const discountOffers = autoQualifyingOffers.filter(o => o.benefitType !== 'DELIVERY' && !o.freeDelivery && o.type !== 'FREE_DELIVERY');
 
   const selectedOfferIdsStr = selectedOffers.map(so => {
     if (typeof so === 'string') return so;
@@ -373,29 +461,30 @@ export const findBestOffers = async (userId, cartContext, couponCode = null, sel
         winningOffers.push(offer);
       }
     }
-    // If any selected offer is exclusive, only that exclusive offer wins
-    const exclusiveSelected = winningOffers.find(o => o.isExclusive);
-    if (exclusiveSelected) {
-      winningOffers = [exclusiveSelected];
-    } else {
-      // If any selected offer is non-stackable, keep only the highest value discount offer
-      const hasNonStackable = winningOffers.some(o => o.stackable === false);
-      if (hasNonStackable) {
-        const bestDiscount = [...winningOffers]
-          .filter(o => o.discountAmount > 0)
-          .sort((a, b) => (b.discountAmount || 0) - (a.discountAmount || 0))[0];
-        const bestDelivery = winningOffers.find(o => o.freeDelivery || o.benefitType === 'DELIVERY');
-        winningOffers = [bestDiscount, bestDelivery].filter(Boolean);
+    if (winningOffers.length > 0) {
+      // If any selected offer is exclusive, only that exclusive offer wins
+      const exclusiveSelected = winningOffers.find(o => o.isExclusive);
+      if (exclusiveSelected) {
+        winningOffers = [exclusiveSelected];
+      } else {
+        // If any selected offer is non-stackable, keep only the highest value discount offer
+        const hasNonStackable = winningOffers.some(o => o.stackable === false);
+        if (hasNonStackable) {
+          const bestDiscount = [...winningOffers]
+            .filter(o => o.discountAmount > 0)
+            .sort((a, b) => (b.discountAmount || 0) - (a.discountAmount || 0))[0];
+          const bestDelivery = winningOffers.find(o => o.freeDelivery || o.benefitType === 'DELIVERY');
+          winningOffers = [bestDiscount, bestDelivery].filter(Boolean);
+        }
+        // Still stack eligible auto-applied free delivery if no exclusive/non-stackable offer blocks it
+        if (!hasNonStackable && !winningOffers.some(o => o.freeDelivery)) {
+          appendStackableDeliveryOffer(winningOffers, deliveryOffers);
+        }
       }
     }
-  } else {
-    // Auto-qualifying offers (do not require coupon entry OR marked as autoApply)
-    const autoQualifyingOffers = validOffers.filter(o => o.autoApply || !o.requiresCoupon);
+  }
 
-    // Stacking: separate logistics/delivery offers from discount offers
-    const deliveryOffers = autoQualifyingOffers.filter(o => o.benefitType === 'DELIVERY' || o.freeDelivery || o.type === 'FREE_DELIVERY');
-    const discountOffers = autoQualifyingOffers.filter(o => o.benefitType !== 'DELIVERY' && !o.freeDelivery && o.type !== 'FREE_DELIVERY');
-
+  if (winningOffers.length === 0) {
     if (explicitCoupon) {
       // 1. Explicit Coupon Was Provided
       if (explicitCoupon.isExclusive) {
@@ -420,15 +509,7 @@ export const findBestOffers = async (userId, cartContext, couponCode = null, sel
         }
 
         // Can we stack a delivery offer?
-        if (deliveryOffers.length > 0) {
-          const stackableDelivery = deliveryOffers.filter(o => o.stackable !== false && !o.isExclusive);
-          if (stackableDelivery.length > 0) {
-            const sortedDelivery = [...stackableDelivery].sort((a, b) => (b.totalValue || 0) - (a.totalValue || 0));
-            if (!winningOffers.find(o => o._id.toString() === sortedDelivery[0]._id.toString())) {
-              winningOffers.push(sortedDelivery[0]);
-            }
-          }
-        }
+        appendStackableDeliveryOffer(winningOffers, deliveryOffers);
       }
     } else {
       // 2. No Explicit Coupon Provided - Auto-apply Best Qualifying Offers
@@ -458,15 +539,7 @@ export const findBestOffers = async (userId, cartContext, couponCode = null, sel
           }
 
           // Add delivery offer if top discount is not exclusive and delivery offer is stackable
-          if (deliveryOffers.length > 0) {
-            const stackableDelivery = deliveryOffers.filter(o => o.stackable !== false && !o.isExclusive);
-            if (stackableDelivery.length > 0) {
-              const sortedDelivery = [...stackableDelivery].sort((a, b) => (b.totalValue || 0) - (a.totalValue || 0));
-              if (!winningOffers.find(o => o._id.toString() === sortedDelivery[0]._id.toString())) {
-                winningOffers.push(sortedDelivery[0]);
-              }
-            }
-          }
+          appendStackableDeliveryOffer(winningOffers, deliveryOffers);
         }
       } else if (deliveryOffers.length > 0) {
         // Only delivery offers eligible
@@ -629,13 +702,41 @@ export const recordOfferUsage = async (userId, offerId, orderId, orderModel, dis
 };
 
 // ────────────────────────────────────────
-// Revert offer usage when an order is cancelled or rejected (idempotent)
+// Revert offer usage when an order is cancelled or rejected (idempotent).
+// If the order is part of a multi-merchant CourierOrder checkout with other
+// active sibling orders sharing razorpayOrderId, transfer OfferUsage to an active sibling.
 // ────────────────────────────────────────
 export const revertOfferUsage = async (orderId, { session = null } = {}) => {
   if (!orderId) return { revertedCount: 0 };
 
   const usages = await OfferUsage.find({ orderId }).session(session).lean();
   if (!usages || usages.length === 0) return { revertedCount: 0 };
+
+  if (usages.some((u) => u.orderModel === 'CourierOrder')) {
+    const cancelledCourier = await CourierOrder.findById(orderId)
+      .select('_id razorpayOrderId')
+      .session(session)
+      .lean();
+    if (cancelledCourier?.razorpayOrderId) {
+      const activeSibling = await CourierOrder.findOne({
+        _id: { $ne: orderId },
+        razorpayOrderId: cancelledCourier.razorpayOrderId,
+        orderStatus: { $nin: ['cancelled', 'rejected', 'pending'] },
+        paymentStatus: { $nin: ['pending', 'failed'] },
+      })
+        .select('_id')
+        .session(session)
+        .lean();
+
+      if (activeSibling) {
+        await OfferUsage.updateMany(
+          { orderId, orderModel: 'CourierOrder' },
+          { $set: { orderId: activeSibling._id } }
+        ).session(session);
+        return { revertedCount: 0, transferredToOrderId: activeSibling._id };
+      }
+    }
+  }
 
   await OfferUsage.deleteMany({ orderId }).session(session);
 
@@ -649,4 +750,66 @@ export const revertOfferUsage = async (orderId, { session = null } = {}) => {
   }
 
   return { revertedCount: usages.length };
+};
+
+// ────────────────────────────────────────
+// Clear stale or exhausted cart offers/coupons after an order is placed
+// (prevents a consumed coupon or selectedOffer on 1 cart from breaking remaining 2-3 carts)
+// ────────────────────────────────────────
+export const clearConsumedCartOffersAfterOrder = async ({
+  CartModel,
+  userId,
+  session = null,
+}) => {
+  if (!CartModel || !userId) return;
+
+  const query = CartModel.findOne({ userId });
+  if (session) query.session(session);
+  const cartDoc = await query;
+  if (!cartDoc) return;
+
+  if (!cartDoc.items || cartDoc.items.length === 0) {
+    if (cartDoc.couponCode !== null || (cartDoc.selectedOffers && cartDoc.selectedOffers.length > 0)) {
+      cartDoc.couponCode = null;
+      cartDoc.selectedOffers = [];
+      await cartDoc.save({ session });
+    }
+    return;
+  }
+
+  let modified = false;
+  if (cartDoc.selectedOffers && cartDoc.selectedOffers.length > 0) {
+    cartDoc.selectedOffers = [];
+    modified = true;
+  }
+
+  if (cartDoc.couponCode) {
+    const cleanCode = cartDoc.couponCode.trim().toUpperCase();
+    const offerQuery = Offer.findOne({ couponCode: cleanCode, isActive: true });
+    if (session) offerQuery.session(session);
+    const couponOffer = await offerQuery.lean();
+
+    let shouldClearCoupon = !couponOffer;
+    if (couponOffer && couponOffer.scope === 'merchant' && couponOffer.merchantId) {
+      const targetMid = couponOffer.merchantId.toString();
+      const hasRemainingMerchantItem = cartDoc.items.some(
+        (item) => item.merchantId && item.merchantId.toString() === targetMid
+      );
+      if (!hasRemainingMerchantItem) shouldClearCoupon = true;
+    }
+    if (!shouldClearCoupon && couponOffer?.maxUsagePerUser) {
+      const usageCount = await getUserOfferUsage(userId, couponOffer._id);
+      if (usageCount >= couponOffer.maxUsagePerUser) {
+        shouldClearCoupon = true;
+      }
+    }
+    if (shouldClearCoupon) {
+      cartDoc.couponCode = null;
+      modified = true;
+    }
+  }
+
+  if (modified) {
+    await cartDoc.save({ session });
+  }
 };

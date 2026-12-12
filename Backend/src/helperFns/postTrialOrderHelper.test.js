@@ -201,4 +201,104 @@ describe("postTrialOrderHelper", () => {
     assert.equal(withoutCoupon.billing.effectiveReturnCharge, 40);
     assert.equal(withoutCoupon.billing.totalPayable, 610);
   });
+
+  it("preserves auto-applied Welcome Free Delivery (even with couponCode='FREEDELIVERY') when applying or removing FREE100", async () => {
+    const welcomeOfferId = new mongoose.Types.ObjectId();
+    const free100OfferId = new mongoose.Types.ObjectId();
+
+    const order = makeMockOrder({
+      orderStatus: "try_phase",
+      deliveryCharge: 0,
+      originalDeliveryCharge: 93,
+      returnCharge: 0,
+      originalReturnCharge: 48,
+      couponCode: "FREEDELIVERY",
+      appliedOffers: [
+        {
+          offerId: welcomeOfferId,
+          title: "Welcome Gift: 2 Free Deliveries",
+          couponCode: "FREEDELIVERY",
+          type: "FREE_DELIVERY",
+          requiresCoupon: false,
+          autoApply: true,
+          scope: "admin",
+          freeDelivery: true,
+          freeReturn: true,
+          freeWaiting: true,
+          conditions: {},
+        },
+      ],
+    });
+    order.items[0].tryStatus = "accepted"; // ₹500
+    order.items[1].tryStatus = "returned";
+
+    const welcomeOfferDoc = {
+      _id: welcomeOfferId,
+      title: "Welcome Gift: 2 Free Deliveries",
+      couponCode: "FREEDELIVERY",
+      type: "FREE_DELIVERY",
+      requiresCoupon: false,
+      autoApply: true,
+      scope: "admin",
+      freeDelivery: true,
+      freeReturn: true,
+      freeWaiting: true,
+      conditions: {},
+    };
+    const free100OfferDoc = {
+      _id: free100OfferId,
+      title: "100rs free cash",
+      couponCode: "FREE100",
+      type: "CART_VALUE",
+      requiresCoupon: true,
+      autoApply: false,
+      scope: "admin",
+      applicableTo: "try_and_buy",
+      discountType: "flat",
+      discountValue: 100,
+      freeDelivery: false,
+      freeReturn: false,
+      freeWaiting: false,
+      isActive: true,
+      startDate: new Date(Date.now() - 60_000),
+      endDate: new Date(Date.now() + 60_000),
+      conditions: {},
+    };
+
+    let deletedUsageOfferIds = [];
+    stub(Offer, "findOne", () => ({
+      lean: async () => free100OfferDoc,
+    }));
+    stub(Offer, "findById", (id) => ({
+      lean: async () => (String(id) === String(welcomeOfferId) ? welcomeOfferDoc : free100OfferDoc),
+    }));
+    stub(OfferUsage, "countDocuments", async () => 0);
+    stub(OfferUsage, "deleteMany", async (filter) => {
+      deletedUsageOfferIds.push(filter?.offerId?.$in || []);
+      return { deletedCount: 1 };
+    });
+
+    const applyRes = await syncCouponOnOrder({
+      order,
+      userId: order.userId,
+      couponCode: "FREE100",
+    });
+    assert.equal(applyRes.ok, true);
+    assert.equal(deletedUsageOfferIds.length, 0);
+    assert.equal(order.appliedOffers.length, 2);
+
+    const afterFree100 = await recalculateOrderBilling({ order });
+    assert.equal(afterFree100.hasFreeDelivery, true);
+    assert.equal(afterFree100.billing.deliveryCharge, 0);
+    assert.equal(afterFree100.billing.effectiveReturnCharge, 0);
+    assert.equal(afterFree100.billing.totalPayable, 400); // ₹500 - ₹100 FREE100, ₹0 delivery/return
+
+    // Removing FREE100 later still keeps Welcome Gift Free Delivery intact
+    await syncCouponOnOrder({ order, userId: order.userId, removeCoupon: true });
+    assert.equal(order.appliedOffers.length, 1);
+    assert.equal(String(order.appliedOffers[0].offerId), String(welcomeOfferId));
+    const afterRemove = await recalculateOrderBilling({ order });
+    assert.equal(afterRemove.billing.deliveryCharge, 0);
+    assert.equal(afterRemove.billing.totalPayable, 500);
+  });
 });

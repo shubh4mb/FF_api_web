@@ -1,6 +1,6 @@
 import Offer from "../models/offer.model.js";
 import OfferUsage from "../models/offerUsage.model.js";
-import { calculateDiscount, getApplicableAmount } from "../services/offerEngine.js";
+import { calculateDiscount, getApplicableAmount, getUserOfferUsage } from "../services/offerEngine.js";
 import { calculateFinalBilling } from "./calculateFinalBilling.js";
 import { hasCustomerMadeSelection } from "./riderOrderFlowHelper.js";
 
@@ -102,6 +102,21 @@ export function applyItemSelectionsOnOrder(order, items = []) {
 }
 
 /**
+ * Determine whether an entry in order.appliedOffers is a manually-entered coupon
+ * (as opposed to an auto-applied offer, even if the auto-applied offer carries a couponCode string).
+ */
+export function isManualCouponAppliedOffer(appliedOffer, orderCouponCode = null) {
+  if (!appliedOffer) return false;
+  if (appliedOffer.requiresCoupon === false || appliedOffer.autoApply === true) return false;
+  if (appliedOffer.requiresCoupon === true) return true;
+  // Legacy snapshots without requiresCoupon/autoApply: only treat as manual coupon if it matches order.couponCode
+  if (appliedOffer.couponCode && orderCouponCode) {
+    return appliedOffer.couponCode.toUpperCase() === orderCouponCode.toUpperCase();
+  }
+  return Boolean(appliedOffer.couponCode);
+}
+
+/**
  * Apply or remove a manual coupon code on an active Order document while preserving
  * auto-applied store/platform offers and enforcing targetUserId (referral coupons),
  * active window, order type, and usage limits.
@@ -116,7 +131,7 @@ export async function syncCouponOnOrder({
   if (removeCoupon === true) {
     if (order.appliedOffers) {
       const removedOfferIds = order.appliedOffers
-        .filter((o) => o.couponCode || o.requiresCoupon)
+        .filter((o) => isManualCouponAppliedOffer(o, order.couponCode))
         .map((o) => o.offerId)
         .filter(Boolean);
       if (removedOfferIds.length > 0 && userId && order._id) {
@@ -127,7 +142,7 @@ export async function syncCouponOnOrder({
         }).catch(() => {});
       }
       order.appliedOffers = order.appliedOffers.filter(
-        (o) => !o.couponCode && !o.requiresCoupon
+        (o) => !isManualCouponAppliedOffer(o, order.couponCode)
       );
     }
     order.couponCode = null;
@@ -175,10 +190,8 @@ export async function syncCouponOnOrder({
       return { ok: false, status: 400, message: "Offer usage limit reached" };
     }
     if (couponOffer.maxUsagePerUser) {
-      const priorUsages = await OfferUsage.countDocuments({
-        userId,
-        offerId: couponOffer._id,
-        orderId: { $ne: order._id },
+      const priorUsages = await getUserOfferUsage(userId, couponOffer._id, {
+        excludeOrderId: order._id,
       });
       if (priorUsages >= couponOffer.maxUsagePerUser) {
         return { ok: false, status: 400, message: "You have already used this offer" };
@@ -188,7 +201,7 @@ export async function syncCouponOnOrder({
 
   // Replace any prior manual coupon while keeping auto-applied offers
   const replacedOfferIds = order.appliedOffers
-    .filter((o) => (o.couponCode || o.requiresCoupon) && o.offerId?.toString() !== couponOfferIdStr)
+    .filter((o) => isManualCouponAppliedOffer(o, order.couponCode) && o.offerId?.toString() !== couponOfferIdStr)
     .map((o) => o.offerId)
     .filter(Boolean);
   if (replacedOfferIds.length > 0 && userId && order._id) {
@@ -200,7 +213,7 @@ export async function syncCouponOnOrder({
   }
 
   order.appliedOffers = order.appliedOffers.filter(
-    (o) => !o.couponCode && !o.requiresCoupon && o.offerId?.toString() !== couponOfferIdStr
+    (o) => !isManualCouponAppliedOffer(o, order.couponCode) && o.offerId?.toString() !== couponOfferIdStr
   );
 
   order.appliedOffers.push({

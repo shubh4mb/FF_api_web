@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Order from '../models/order.model.js';
+import CourierOrder from '../models/courierOrder.model.js';
 import ProductFlat from '../models/productFlat.model.js';
 import DeliveryRider from '../models/deliveryRider.model.js';
 import PendingOrder from '../models/pendingOrders.model.js';
@@ -47,8 +48,13 @@ export const cancelAndCleanupOrder = async ({
   session = null,
 }) => {
   try {
-    // 1. Order Lookup
-    const order = await Order.findById(orderId).session(session);
+    // 1. Order Lookup (supports both Try & Buy Order and Warehouse/Courier CourierOrder)
+    let order = await Order.findById(orderId).session(session);
+    let isCourierOrder = false;
+    if (!order) {
+      order = await CourierOrder.findById(orderId).session(session);
+      if (order) isCourierOrder = true;
+    }
     if (!order) {
       return { success: false, error: 'Order not found', statusCode: 404 };
     }
@@ -80,25 +86,29 @@ export const cancelAndCleanupOrder = async ({
     // 3. Status Mutation
     order.orderStatus = action;
     order.customerDeliveryStatus = 'cancelled';
-    order.deliveryRiderStatus = 'cancelled';
-    order.reason = reason;
-    order.cancelledBy = cancelledBy;
-    order.cancelledAt = new Date();
+    if (!isCourierOrder) {
+      order.deliveryRiderStatus = 'cancelled';
+      order.reason = reason;
+      order.cancelledBy = cancelledBy;
+      order.cancelledAt = new Date();
 
-    if (order.cancellationRequest === 'pending') {
-      order.cancellationRequest = action === 'rejected' ? 'rejected' : 'approved';
+      if (order.cancellationRequest === 'pending') {
+        order.cancellationRequest = action === 'rejected' ? 'rejected' : 'approved';
+      }
     }
 
     // 4. Release Reserved Inventory in ProductFlat
-    for (const item of order.items || []) {
-      if (item.variantId) {
-        try {
-          await ProductFlat.updateOne(
-            { _id: item.variantId },
-            { $inc: { reservedStock: -(item.quantity || 1) } }
-          ).session(session);
-        } catch (stockErr) {
-          console.error(`Error releasing reserved stock for variant ${item.variantId}:`, stockErr);
+    if (!isCourierOrder || isWarehouseOrder) {
+      for (const item of order.items || []) {
+        if (item.variantId) {
+          try {
+            await ProductFlat.updateOne(
+              { _id: item.variantId },
+              { $inc: { reservedStock: -(item.quantity || 1) } }
+            ).session(session);
+          } catch (stockErr) {
+            console.error(`Error releasing reserved stock for variant ${item.variantId}:`, stockErr);
+          }
         }
       }
     }
@@ -124,11 +134,12 @@ export const cancelAndCleanupOrder = async ({
       (order.paymentStatus === 'paid' ||
         (order.paymentStatus === 'delivery_fee_paid' && hasVerifiedOnlinePayment));
 
-    const refundAmount =
-      (order.deliveryCharge || 0) +
-      (order.returnCharge || 0) +
-      (order.finalBilling?.deliveryTip || 0) +
-      (order.finalBilling?.serviceGST || 0);
+    const refundAmount = isCourierOrder
+      ? (order.totalPayable || 0)
+      : (order.deliveryCharge || 0) +
+        (order.returnCharge || 0) +
+        (order.finalBilling?.deliveryTip || 0) +
+        (order.finalBilling?.serviceGST || 0);
 
     if (isRefundable && refundAmount > 0) {
       const shortId = order._id.toString().slice(-5).toUpperCase();
@@ -167,7 +178,8 @@ export const cancelAndCleanupOrder = async ({
               phone: order.deliveryLocation?.phone || "",
             },
             orderId: order._id,
-            orderModel: "Order",
+            orderModel: isCourierOrder ? "CourierOrder" : "Order",
+            ...(isCourierOrder ? { courierOrderId: order._id } : {}),
             notes: refundDescription,
           }, session);
 
@@ -187,20 +199,22 @@ export const cancelAndCleanupOrder = async ({
       }
     }
 
-    // 6. Free the Assigned / Queued Delivery Rider
-    let riderIdToFree = order.deliveryRiderId;
+    // 6. Free the Assigned / Queued Delivery Rider (Try & Buy orders only)
+    let riderIdToFree = isCourierOrder ? null : order.deliveryRiderId;
 
-    // Check PendingOrder queue
-    try {
-      const pendingOrderDoc = await PendingOrder.findOne({ orderId: order._id }).session(session);
-      if (pendingOrderDoc) {
-        if (!riderIdToFree && pendingOrderDoc.assignedRider) {
-          riderIdToFree = pendingOrderDoc.assignedRider;
+    if (!isCourierOrder) {
+      // Check PendingOrder queue
+      try {
+        const pendingOrderDoc = await PendingOrder.findOne({ orderId: order._id }).session(session);
+        if (pendingOrderDoc) {
+          if (!riderIdToFree && pendingOrderDoc.assignedRider) {
+            riderIdToFree = pendingOrderDoc.assignedRider;
+          }
+          await PendingOrder.deleteOne({ _id: pendingOrderDoc._id }).session(session);
         }
-        await PendingOrder.deleteOne({ _id: pendingOrderDoc._id }).session(session);
+      } catch (pendingErr) {
+        console.error('Error clearing pending order record:', pendingErr);
       }
-    } catch (pendingErr) {
-      console.error('Error clearing pending order record:', pendingErr);
     }
 
     if (riderIdToFree) {

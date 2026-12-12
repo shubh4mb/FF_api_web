@@ -1,4 +1,5 @@
 import Order from "../models/order.model.js";
+import CourierOrder from "../models/courierOrder.model.js";
 import ProductFlat from "../models/productFlat.model.js";
 import { revertOfferUsage } from "../services/offerEngine.js";
 
@@ -10,14 +11,22 @@ export async function sweepAbandonedPendingOrders() {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000);
 
   try {
-    const allStale = await Order.find({
-      orderStatus: "pending",
-      paymentStatus: "pending",
-      createdAt: { $lt: cutoff },
-    });
-    if (allStale.length === 0) return;
+    const [allStale, staleCourier] = await Promise.all([
+      Order.find({
+        orderStatus: "pending",
+        paymentStatus: "pending",
+        createdAt: { $lt: cutoff },
+      }),
+      CourierOrder.find({
+        orderStatus: { $in: ["pending", "placed"] },
+        paymentStatus: "pending",
+        createdAt: { $lt: cutoff },
+      }),
+    ]);
 
-    console.log(`[Order Sweep] Found ${allStale.length} abandoned pending order(s) to release.`);
+    if (allStale.length === 0 && staleCourier.length === 0) return;
+
+    console.log(`[Order Sweep] Found ${allStale.length} abandoned Order(s) and ${staleCourier.length} abandoned CourierOrder(s) to release.`);
 
     for (const order of allStale) {
       for (const item of order.items || []) {
@@ -41,6 +50,34 @@ export async function sweepAbandonedPendingOrders() {
         await revertOfferUsage(order._id);
       } catch (err) {
         console.error(`[Order Sweep] Error reverting offer usage for order ${order._id}:`, err.message);
+      }
+    }
+
+    for (const cOrder of staleCourier) {
+      if (cOrder.fulfillmentSource === "warehouse") {
+        for (const item of cOrder.items || []) {
+          if (item.variantId) {
+            try {
+              await ProductFlat.updateOne(
+                { _id: item.variantId },
+                { $inc: { reservedStock: -(item.quantity || 1) } }
+              );
+            } catch (err) {
+              console.error(`[Order Sweep] Error releasing courier reserved stock for variant ${item.variantId}:`, err.message);
+            }
+          }
+        }
+      }
+
+      cOrder.orderStatus = "cancelled";
+      cOrder.customerDeliveryStatus = "cancelled";
+      cOrder.paymentStatus = "failed";
+      await cOrder.save();
+
+      try {
+        await revertOfferUsage(cOrder._id);
+      } catch (err) {
+        console.error(`[Order Sweep] Error reverting offer usage for courier order ${cOrder._id}:`, err.message);
       }
     }
 

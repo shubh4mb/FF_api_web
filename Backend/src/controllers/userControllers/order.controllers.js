@@ -18,7 +18,11 @@ import { enqueueOrder } from "../../helperFns/orderFns.js";
 import { notifyOrderEvent } from "../../helperFns/notificationHelper.js";
 import { isBackendInTestMode } from "../../helperFns/testModeHelper.js";
 import mongoose from 'mongoose';
-import { findBestOffers, recordOfferUsage } from '../../services/offerEngine.js';
+import {
+  findBestOffers,
+  recordOfferUsage,
+  clearConsumedCartOffersAfterOrder,
+} from '../../services/offerEngine.js';
 import Zone from "../../models/zone.model.js";
 import { inferZone } from "../../utils/zoneInfer.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
@@ -63,7 +67,10 @@ export const createRazorpayOrder = async (req, res) => {
       for (const item of cart.items) {
         if (!item.productId) continue;
         const styleGroupId = item.productId.toString();
-        const siblings = await ProductFlat.find({ styleGroupId, size: item.size, isDeleted: { $ne: true } }).lean();
+        const siblings = await ProductFlat.find({ styleGroupId, size: item.size, isDeleted: { $ne: true } })
+          .populate('categoryId')
+          .populate('subCategoryId')
+          .lean();
         if (siblings.length > 0) {
           const matched = siblings.find(
             (v) => generateColorVariantId(styleGroupId, v.color?.name) === item.variantId?.toString()
@@ -199,6 +206,7 @@ export const createRazorpayOrder = async (req, res) => {
     // === CALCULATE TOTAL ===
     let totalAmount = 0;
     const orderItems = [];
+    const enrichedOfferItems = [];
 
     for (const item of merchantItems) {
       const product = item.productId;
@@ -219,6 +227,14 @@ export const createRazorpayOrder = async (req, res) => {
       if (stock < item.quantity) {
         return res.status(400).json({ message: `Insufficient stock for ${name} (Size: ${item.size}). Available: ${stock}, Requested: ${item.quantity}` });
       }
+
+      enrichedOfferItems.push({
+        productId: product,
+        variantId: item.variantId,
+        price,
+        quantity: item.quantity,
+        merchantId: item.merchantId?._id || item.merchantId || merchantId,
+      });
 
       for (let i = 0; i < item.quantity; i++) {
         totalAmount += price;
@@ -246,9 +262,15 @@ export const createRazorpayOrder = async (req, res) => {
 
       const bestOffers = await findBestOffers(
         userId,
-        { items: orderItems, subtotal: totalAmount, merchantTotals },
+        {
+          items: enrichedOfferItems,
+          subtotal: totalAmount,
+          merchantTotals,
+          totalDeliveryCharge: baseDeliveryCharge,
+          totalReturnCharge: baseReturnCharge,
+        },
         req.body.couponCode || cart.couponCode || null,
-        [],
+        cart.selectedOffers || [],
         'try_and_buy'
       );
 
@@ -299,7 +321,11 @@ export const createRazorpayOrder = async (req, res) => {
     const paymentStatus = "delivery_fee_paid";
     const orderStatus = "placed";
 
-    const activeCouponCode = req.body.couponCode || cart.couponCode || appliedOffers.find(o => o.couponCode)?.couponCode || null;
+    const activeCouponCode =
+      req.body.couponCode ||
+      cart.couponCode ||
+      appliedOffers.find(o => o.requiresCoupon && !o.autoApply && o.couponCode)?.couponCode ||
+      null;
 
     // === SAVE ORDER IN DB ===
     const pendingOrder = new Order({
@@ -383,15 +409,14 @@ export const createRazorpayOrder = async (req, res) => {
     
     // Clear only this merchant's items from cart (not the whole cart)
     const merchantItemIds = merchantItems.map(i => i._id);
-    const updatedCartDoc = await Cart.findOneAndUpdate(
+    await Cart.updateOne(
       { userId },
-      { $pull: { items: { _id: { $in: merchantItemIds } } } },
-      { new: true }
+      { $pull: { items: { _id: { $in: merchantItemIds } } } }
     );
-    if (updatedCartDoc && updatedCartDoc.items.length === 0) {
-      updatedCartDoc.couponCode = null;
-      updatedCartDoc.selectedOffers = [];
-      await updatedCartDoc.save();
+    try {
+      await clearConsumedCartOffersAfterOrder({ CartModel: Cart, userId });
+    } catch (cartCleanupErr) {
+      console.error('Cart offer cleanup error (non-blocking):', cartCleanupErr.message);
     }
 
     // Notify Merchant
@@ -573,6 +598,11 @@ export const verifyPayment = async (req, res) => {
             { $pull: { items: { _id: { $in: itemIdsToRemove } } } },
             { session }
           );
+          await clearConsumedCartOffersAfterOrder({
+            CartModel: Cart,
+            userId: order.userId,
+            session,
+          });
         }
       }
     }
@@ -705,6 +735,19 @@ export const razorpayWebhook = async (req, res) => {
       }
 
       await order.save();
+
+      if (order.appliedOffers && order.appliedOffers.length > 0) {
+        const orderModelName = order.constructor?.modelName || 'Order';
+        for (const offer of order.appliedOffers) {
+          if (offer.offerId) {
+            try {
+              await recordOfferUsage(order.userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0);
+            } catch (usageErr) {
+              console.error('[Webhook] Offer usage recording error (non-fatal):', usageErr.message);
+            }
+          }
+        }
+      }
       
       await logAuditEvent({
         action: "PAYMENT_SUCCESS",
@@ -726,42 +769,69 @@ export const razorpayWebhook = async (req, res) => {
       return res.status(200).json({ status: "ok" });
     }
 
-    // 2. Check if it's a Courier Order
-    const courierOrder = await CourierOrder.findOne({ razorpayOrderId: rzpOrderId });
-    if (courierOrder) {
-      if (courierOrder.paymentStatus === 'paid') {
+    // 2. Check if it's a Courier Order (supports multi-merchant checkout sharing razorpayOrderId)
+    const courierOrders = await CourierOrder.find({ razorpayOrderId: rzpOrderId });
+    if (courierOrders && courierOrders.length > 0) {
+      const unpaidOrders = courierOrders.filter(co => co.paymentStatus !== 'paid');
+      if (unpaidOrders.length === 0) {
         return res.status(200).json({ status: "ok" });
       }
 
-      courierOrder.paymentStatus = 'paid';
-      courierOrder.razorpayPaymentId = payment.id;
-      courierOrder.orderStatus = 'confirmed';
-      await courierOrder.save();
+      const uniqueOffers = new Map();
+      for (const co of unpaidOrders) {
+        co.paymentStatus = 'paid';
+        co.razorpayPaymentId = payment.id;
+        co.orderStatus = 'confirmed';
+        await co.save();
 
-      sendOrderAlertToWhatsApp({ orderDoc: courierOrder, orderType: 'courier' }).catch((err) =>
-        console.error('[WhatsApp Alert] Courier webhook error:', err.message)
-      );
-      sendOrderAlertToTelegram({ orderDoc: courierOrder, orderType: 'courier' }).catch((err) =>
-        console.error('[Telegram Alert] Courier webhook error:', err.message)
-      );
+        for (const offer of (co.appliedOffers || [])) {
+          if (!offer.offerId) continue;
+          const key = offer.offerId.toString();
+          uniqueOffers.set(key, {
+            offerId: offer.offerId,
+            discountApplied: (uniqueOffers.get(key)?.discountApplied || 0) + (offer.discountApplied || 0),
+          });
+        }
 
-      
-      await logAuditEvent({
-        action: "COURIER_PAYMENT_SUCCESS",
-        message: `Courier order payment captured via Webhook for order #${courierOrder._id.toString().slice(-5).toUpperCase()}. Razorpay Payment ID: ${payment.id}`,
-        status: "success",
-        courierOrderId: courierOrder._id,
-        userId: courierOrder.userId,
-        merchantId: courierOrder.merchantId,
-        details: {
-          webhookEvent: event,
-          paymentId: payment.id,
-          totalPayable: courierOrder.totalPayable,
-        },
-        req,
-      });
+        sendOrderAlertToWhatsApp({ orderDoc: co, orderType: 'courier' }).catch((err) =>
+          console.error('[WhatsApp Alert] Courier webhook error:', err.message)
+        );
+        sendOrderAlertToTelegram({ orderDoc: co, orderType: 'courier' }).catch((err) =>
+          console.error('[Telegram Alert] Courier webhook error:', err.message)
+        );
 
-      console.log(`[Webhook] CourierOrder ${courierOrder._id} updated successfully.`);
+        await logAuditEvent({
+          action: "COURIER_PAYMENT_SUCCESS",
+          message: `Courier order payment captured via Webhook for order #${co._id.toString().slice(-5).toUpperCase()}. Razorpay Payment ID: ${payment.id}`,
+          status: "success",
+          courierOrderId: co._id,
+          userId: co.userId,
+          merchantId: co.merchantId,
+          details: {
+            webhookEvent: event,
+            paymentId: payment.id,
+            totalPayable: co.totalPayable,
+          },
+          req,
+        });
+      }
+
+      const primaryCourier = unpaidOrders[0];
+      for (const offerEntry of uniqueOffers.values()) {
+        try {
+          await recordOfferUsage(
+            primaryCourier.userId,
+            offerEntry.offerId,
+            primaryCourier._id,
+            'CourierOrder',
+            offerEntry.discountApplied
+          );
+        } catch (usageErr) {
+          console.error('[Webhook] Courier offer usage recording error (non-fatal):', usageErr.message);
+        }
+      }
+
+      console.log(`[Webhook] CourierOrder(s) updated successfully for ${rzpOrderId}.`);
       return res.status(200).json({ status: "ok" });
     }
 
@@ -1420,9 +1490,11 @@ export const createFinalPaymentRazorpayOrder = async (req, res) => {
         const orderModelName = order.constructor?.modelName || 'Order';
         for (const offer of order.appliedOffers) {
           if (offer.offerId) {
-            recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
-              console.error('Offer usage recording error in 0-due finalpayment (non-fatal):', err.message)
-            );
+            try {
+              await recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0);
+            } catch (err) {
+              console.error('Offer usage recording error in 0-due finalpayment (non-fatal):', err.message);
+            }
           }
         }
       }
@@ -1681,9 +1753,11 @@ export const verifyFinalPayment = async (req, res) => {
       const orderModelName = order.constructor?.modelName || 'Order';
       for (const offer of order.appliedOffers) {
         if (offer.offerId) {
-          recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
-            console.error('Offer usage recording error in verifyFinalPayment (non-fatal):', err.message)
-          );
+          try {
+            await recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0);
+          } catch (err) {
+            console.error('Offer usage recording error in verifyFinalPayment (non-fatal):', err.message);
+          }
         }
       }
     }
@@ -1904,9 +1978,11 @@ export const verifyFinalPaymentCod = async (req, res) => {
         const orderModelName = order.constructor?.modelName || 'Order';
         for (const offer of order.appliedOffers) {
           if (offer.offerId) {
-            recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0).catch(err =>
-              console.error('Offer usage recording error in verifyFinalPaymentCod (non-fatal):', err.message)
-            );
+            try {
+              await recordOfferUsage(userId, offer.offerId, order._id, orderModelName, offer.discountApplied || 0);
+            } catch (err) {
+              console.error('Offer usage recording error in verifyFinalPaymentCod (non-fatal):', err.message);
+            }
           }
         }
       }
