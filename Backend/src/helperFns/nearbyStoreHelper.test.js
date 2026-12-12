@@ -10,6 +10,7 @@ import {
   LIVE_WAREHOUSE_QUERY,
   isWarehouseLive,
   buildWarehouseExclusionConditions,
+  rankNearbyStores,
 } from './nearbyStoreHelper.js';
 
 test('isConsignmentMerchantNearby matches active assigned warehouses in range', () => {
@@ -217,5 +218,26 @@ test('resolvePrimaryWarehouseId excludes offline warehouses when liveWarehouseId
       new Set()
     ),
     null
+  );
+});
+
+test('rankNearbyStores orders Tier 1 recent, Tier 2 nearby online, Tier 3 new online, Tier 4 offline by distance', () => {
+  const now = new Date('2026-12-11T12:00:00Z');
+  const stores = [
+    { _id: 'off_far', shopName: 'Offline Far', isOnline: false, isNearby: true, distanceKm: 5 },
+    { _id: 'off_near', shopName: 'Offline Near', isOnline: false, isNearby: true, distanceKm: 1.2 },
+    { _id: 'new_online', shopName: 'New Online', isOnline: true, isNearby: false, verifiedAt: '2026-12-08T00:00:00Z', distanceKm: 9 },
+    { _id: 'near_2km', shopName: 'Near 2km', isOnline: true, isNearby: true, distanceKm: 2 },
+    { _id: 'recent_1', shopName: 'Recent 1', isOnline: true, isNearby: true, distanceKm: 6 },
+  ];
+
+  const ranked = rankNearbyStores(stores, {
+    recentMerchantIds: ['recent_1', 'off_near'],
+    now,
+  });
+
+  assert.deepEqual(
+    ranked.map((s) => s._id),
+    ['recent_1', 'near_2km', 'new_online', 'off_near', 'off_far']
   );
 });

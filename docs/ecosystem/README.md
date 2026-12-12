@@ -18,12 +18,11 @@ rule here and a rule in an app repo disagree, this one wins — fix the other in
 | [`FlashFitsv2`](../../../FlashFitsv2) | Customer app | Expo SDK 54, expo-router, NativeWind, TypeScript | `production` |
 | [`FlashFits-Delivery-App`](../../../FlashFits-Delivery-App) | Delivery partner (rider) app | Expo SDK 54, expo-router, background location | `main` |
 | [`MerchantModule`](../../../MerchantModule) | Merchant web dashboard | Vite + React 19 + TypeScript | `main` |
-| [`MerchantApp`](../../../MerchantApp) | Merchant mobile app | Expo SDK 54 | `main` |
+| [`MerchantApp`](../../../MerchantApp) | **Retired 2026-12-09** (was the merchant mobile app) | Expo SDK 54 | `main` |
 
-> **In flux:** `MerchantApp` and `MerchantModule` are candidates for consolidation into a single
-> Capacitor/PWA build. See [reports/merchant-consolidation.md](../reports/merchant-consolidation.md). Until
-> that decision is made, treat **`MerchantModule` as the primary** merchant surface and do not add features
-> to `MerchantApp` that `MerchantModule` lacks.
+> **Decided 2026-12-09:** `MerchantApp` is retired. Merchants use `MerchantModule` as an installable PWA; build
+> every merchant feature there and do not touch `MerchantApp`. Background:
+> [reports/merchant-consolidation.md](../reports/merchant-consolidation.md) (its Capacitor part is superseded).
 
 **There is no shared package.** Every client talks to the API over REST + Socket.IO and duplicates its own
 types, API client and helpers. That is a known cost, accepted for now; it is the reason a contract change

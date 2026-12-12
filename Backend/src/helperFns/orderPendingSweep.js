@@ -1,6 +1,7 @@
 import Order from "../models/order.model.js";
 import CourierOrder from "../models/courierOrder.model.js";
 import ProductFlat from "../models/productFlat.model.js";
+import { reconcileWithRazorpay, SWEEP_REASON } from "./paymentFinalizer.js";
 import { revertOfferUsage } from "../services/offerEngine.js";
 
 /**
@@ -29,6 +30,12 @@ export async function sweepAbandonedPendingOrders() {
     console.log(`[Order Sweep] Found ${allStale.length} abandoned Order(s) and ${staleCourier.length} abandoned CourierOrder(s) to release.`);
 
     for (const order of allStale) {
+      // Never cancel an order that was actually paid: ask Razorpay first. If it cannot be reached, leave the
+      // order for the next run rather than risk cancelling a paid one.
+      const rec = await reconcileWithRazorpay(order, "sweep");
+      if (rec === null) continue;
+      if (rec.finalized || rec.reason === "already_processed") continue;
+
       for (const item of order.items || []) {
         if (item.variantId) {
           try {
@@ -43,7 +50,7 @@ export async function sweepAbandonedPendingOrders() {
       }
 
       order.orderStatus = "cancelled";
-      order.reason = "Payment session expired (abandoned checkout)";
+      order.reason = SWEEP_REASON;
       await order.save();
 
       try {

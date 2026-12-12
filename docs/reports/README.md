@@ -10,6 +10,8 @@ are written to be decided on, not applied.
 |---|---|
 | [merchant-consolidation.md](merchant-consolidation.md) | Can we drop the Expo merchant app for one web build + Capacitor? What breaks? Can we keep the store listings? |
 | [review-2026-11-29-order-unification.md](review-2026-11-29-order-unification.md) | Review of the warehouse→Order unification, rider flow and partner-finance changes. Four things to fix before deploy; socket findings are S8–S12 |
+| [dependency-audit-2026-12-09.md](dependency-audit-2026-12-09.md) | `npm audit` before/after for every repo, what was fixed, and why Expo apps and the mongoose driver remain |
+| [razorpay-upi-checkout.md](razorpay-upi-checkout.md) | Why UPI in the customer app is hard (WebView Checkout), options A–D, the recommended native-SDK path, and the webhook-first backend hardening. Analysis only, nothing built |
 | [offer-use-cases.md](offer-use-cases.md) | Every situation an offer or coupon comes into play, what happens today, and what should happen. **The decision document — read before building.** |
 | [coupons-and-offers.md](coupons-and-offers.md) | How should coupons and offers differ? What is broken? Who pays for a discount? |
 | [earnings-and-payouts.md](earnings-and-payouts.md) | What should merchants and riders be able to see about their money, and what is wrong today? |

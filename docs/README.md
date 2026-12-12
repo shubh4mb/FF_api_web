@@ -34,6 +34,10 @@ Awaiting decisions, except the numeric-size bug, which is fixed. Index: [reports
 |---|---|
 | [reports/merchant-consolidation.md](reports/merchant-consolidation.md) | one merchant app via Capacitor/PWA; store identity and signing |
 | [reports/review-2026-11-29-order-unification.md](reports/review-2026-11-29-order-unification.md) | review of the order-unification change — **read before deploying it** |
+| [plans/native-razorpay-courier-and-final-payment.md](plans/native-razorpay-courier-and-final-payment.md) | **next up:** move courier checkout and final payment onto the native SDK and the shared finalizer; test matrix; delete `RazorpayWebView` after |
+| [plans/spruce-theme-in-the-app.md](plans/spruce-theme-in-the-app.md) | **next up:** bring the Spruce Christmas theme into the customer app via semantic colour and icon tokens |
+| [plans/2026-12-11-product-and-ux-backlog.md](plans/2026-12-11-product-and-ux-backlog.md) | **backlog (2026-12-11):** 10 product/UX/platform items from device testing (JWT refresh, cart UX, gender onboarding, store schedules, 2×3 store grid/ranking, help modal, themed emails) |
+| [reports/razorpay-upi-checkout.md](reports/razorpay-upi-checkout.md) | customer-app Razorpay / UPI analysis and recommendation |
 | [reports/offer-use-cases.md](reports/offer-use-cases.md) | offers and coupons: every case, and what should happen (decision document) |
 | [reports/coupons-and-offers.md](reports/coupons-and-offers.md) | coupon vs offer, 25 bugs, best-offer selection, discount attribution |
 | [reports/earnings-and-payouts.md](reports/earnings-and-payouts.md) | merchant and rider earnings visibility and filters |

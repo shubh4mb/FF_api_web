@@ -268,6 +268,12 @@ const OrderSchema = new mongoose.Schema({
   photoVerified: { type: Boolean, default: false },
   razorpayOrderId: { type: String },
   razorpayPaymentId: { type: String },
+  // Last failed payment attempt (Razorpay payment.failed). The Razorpay order stays payable, so this
+  // does not change paymentStatus; it is cleared when a payment succeeds.
+  paymentFailure: {
+    code: String, description: String, reason: String, step: String, source: String,
+    paymentId: String, at: Date,
+  },
   overtimePenalty: { type: Number, default: 0 },
   settlementStatus: {
     type: String,

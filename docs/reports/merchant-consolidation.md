@@ -1,7 +1,7 @@
 # Report: consolidating MerchantApp + MerchantModule into one Capacitor/PWA build
 
 **Last Updated:** 2026-11-21
-**Status:** recommendation, not yet approved. Nothing has been built.
+**Status:** **decision 2026-12-09: `MerchantApp` is retired and merchants use `MerchantModule` as an installable PWA only.** The Capacitor/store-wrapper parts below are superseded unless the user revives them; sections about parity, the order alert and PWA gaps still apply. Open: removing the old store listings and migrating merchants on the shipped build.
 **Question asked:** can we drop the Expo merchant app, keep one web app with PWA support, and ship it to
 Play Store + App Store through Capacitor under the existing listings?
 

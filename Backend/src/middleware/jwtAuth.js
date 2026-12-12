@@ -47,7 +47,11 @@ export const authMiddleware = async (req, res, next) => {
       req.user = { ...decoded, userId: targetUserId, id: targetUserId };
       next();
     } catch (err) {
-      console.log(err);
+      if (err?.name === 'TokenExpiredError') {
+        console.warn(`[Auth] Access token expired at ${err.expiredAt?.toISOString?.() || 'unknown'}`);
+      } else {
+        console.error('[Auth] Token verification failed:', err?.message || err);
+      }
       return res.status(401).json({ message: 'Invalid token' });
     }
   } else {
@@ -95,7 +99,11 @@ export const authMiddlewareMerchant = async (req, res, next) => {
       req.merchantId = decoded.id;
       next();
     } catch (err) {
-      console.log(err);
+      if (err?.name === 'TokenExpiredError') {
+        console.warn(`[Auth] Access token expired at ${err.expiredAt?.toISOString?.() || 'unknown'}`);
+      } else {
+        console.error('[Auth] Token verification failed:', err?.message || err);
+      }
       return res.status(401).json({ message: 'Invalid token' });
     }
   } else {

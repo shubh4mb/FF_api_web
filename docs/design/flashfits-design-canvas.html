@@ -49,6 +49,18 @@
   --hero-a:#046684; --hero-b:#00A6CC; --hero-muted:#E1FAFE;
   --deco-pine:#0088B8; --deco-pine-2:#00C2E8; --deco-wire:#046684;
 }
+/* Christmas · Spruce — keeps the brand cyan as the top bar and the thread through the app, but the body
+   goes blue-spruce green; cranberry only as a small accent, gold only as a spark. */
+.ph[data-theme="spruce"]{
+  --header-top:var(--brand); --header-mid:#0B4F4A; --header-ink:#FFFFFF;
+  --bg:#F3FBF9; --surface-2:#E6F4F1; --line:#D0E7E2; --brand-soft:#DDF7F4; --brand-soft-line:#A9E8E0;
+  --cta:#0B4F4A; --on-cta:#FFFFFF; --cta-2:#046684;
+  --accent:#B3132F; --accent-soft:#FDECEF;
+  --strip-bg:#073A37; --strip-ink:#F1FFFC; --strip-muted:#A8D8D0; --strip-spark:#F2B84B;
+  --hero-a:#0B4F4A; --hero-b:#046684; --hero-muted:#CFF3F7;
+  --nav-main:#E1FAFE; --nav-on:#0B4F4A; --nav-off:#475569; --warn:#9A4607;
+  --deco-pine:#0B6B63; --deco-pine-2:#12A394; --deco-wire:#7FE9FB;
+}
 
 /* In-app components. Colours only through tokens. */
 .ph{width:var(--pw,360px);height:var(--phh,760px);background:var(--bg);color:var(--ink);font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.4;display:flex;flex-direction:column;position:relative;overflow:hidden;text-align:left}
@@ -130,7 +142,7 @@ html[data-tall] .ph{height:auto;min-height:var(--phh)}html[data-tall] .ph .body{
 <body>
 <header>
   <b>FlashFits design canvas</b>
-  <span><label>Theme</label><span class="wseg"><button data-ui="theme:default">Default</button><button data-ui="theme:evergreen">Evergreen</button><button data-ui="theme:frost">Frost</button><button data-ui="theme:compare">Compare</button></span></span>
+  <span><label>Theme</label><span class="wseg"><button data-ui="theme:default">Default</button><button data-ui="theme:evergreen">Evergreen</button><button data-ui="theme:frost">Frost</button><button data-ui="theme:spruce">Spruce</button><button data-ui="theme:compare">Compare</button></span></span>
   <span><label>View</label><span class="wseg"><button data-ui="mode:screen">Screen</button><button data-ui="mode:gallery">Group gallery</button></span></span>
   <span><label>Device</label><span class="wseg"><button data-ui="device:compact">360</button><button data-ui="device:large">412</button></span></span>
   <button class="wbtn" id="runAudit">Audit</button>
@@ -285,7 +297,7 @@ window.FF = window.FF || {};
     { id: 'customer', title: 'Customer app', groups: ['Foundations', 'Entry', 'Home & discovery', 'Product & stores', 'Cart & checkout', 'Orders', 'Account', 'Overlays & states'] },
     { id: 'merchant', title: 'Merchant web', later: true }, { id: 'rider', title: 'Delivery partner app', later: true }, { id: 'admin', title: 'Admin panel', later: true },
   ];
-  const THEMES = { default: 'Default', evergreen: 'Christmas · Evergreen', frost: 'Christmas · Frost' };
+  const THEMES = { default: 'Default', evergreen: 'Christmas · Evergreen', frost: 'Christmas · Frost', spruce: 'Christmas · Spruce' };
   const DEV = { compact: [360, 760], large: [412, 892] };
   const ui = { id: 'home', theme: 'default', device: 'compact', mode: 'screen', history: [] };
   const $ = (s) => document.querySelector(s);
