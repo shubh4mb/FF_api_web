@@ -10,6 +10,9 @@ import AppConfig from "../models/appConfig.model.js";
 import { processWeeklyPayouts, processDailyIncentives } from "../helperFns/weeklyPayoutHelper.js";
 import { sweepStaleSessions } from "../helperFns/onlineSessionHelper.js";
 import { sweepAbandonedPendingOrders } from "../helperFns/orderPendingSweep.js";
+import Merchant from "../models/merchant.model.js";
+import { syncScheduledMerchantsOnlineStatus } from "../helperFns/storeScheduleHelper.js";
+import { getIO } from "../config/socketConfig.js";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -70,5 +73,16 @@ export function initPayoutCron() {
         }
     });
 
-    console.log("[Cron] ✅ Payout, incentive, session sweep, and order sweep crons initialized.");
+    // ── Sync scheduled merchant online/offline status every minute (IST) ──
+    cron.schedule("* * * * *", async () => {
+        try {
+            let io = null;
+            try { io = getIO(); } catch { /* socket optional */ }
+            await syncScheduledMerchantsOnlineStatus(Merchant, io);
+        } catch (error) {
+            console.error("[Store Schedule Cron] ❌ Error:", error.message);
+        }
+    });
+
+    console.log("[Cron] ✅ Payout, incentive, session sweep, order sweep, and store schedule crons initialized.");
 }

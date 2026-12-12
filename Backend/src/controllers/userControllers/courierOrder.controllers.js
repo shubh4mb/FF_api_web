@@ -16,6 +16,11 @@ import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
 import { sendOrderAlertToTelegram } from "../../services/telegramBot.service.js";
 import { getIO } from "../../config/socket.js";
 import { notifyMerchant } from "../../sockets/merchant.socket.js";
+import {
+  finalizeCourierPayment,
+  reconcileWithRazorpay,
+  formatPaymentStatusResponse,
+} from "../../helperFns/paymentFinalizer.js";
 
 
 const COURIER_DELIVERY_CHARGE = 40;
@@ -759,151 +764,60 @@ export const verifyCourierOrderPayment = async (req, res) => {
     return res.status(400).json({ success: false, message: "Invalid payment signature" });
   }
 
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
   try {
-    const orders = await CourierOrder.find({ razorpayOrderId: razorpay_order_id, userId }).session(session);
-    if (!orders || orders.length === 0) {
-      await session.abortTransaction();
-      session.endSession();
+    const result = await finalizeCourierPayment({
+      razorpayOrderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      userId,
+      source: "client_verify",
+    });
+
+    if (result.reason === "not_found" || !result.orders?.length) {
       return res.status(404).json({ success: false, message: "Orders not found" });
     }
-
-    const allPaid = orders.every(o => o.paymentStatus === 'paid');
-    if (allPaid) {
-      await session.commitTransaction();
-      session.endSession();
-      return res.status(200).json({ success: true, message: "Already paid", orderId: orders[0]._id });
-    }
-
-    const merchantIdsToClear = [];
-
-    // === STEP 2: Update Order Statuses ===
-    for (const order of orders) {
-      if (order.paymentStatus !== 'paid') {
-        order.paymentStatus = 'paid';
-        order.razorpayPaymentId = razorpay_payment_id;
-        order.orderStatus = 'confirmed';
-        await order.save({ session });
-
-        // === STEP 3: Deduct Stock ===
-        for (const item of order.items) {
-          const docs = await ProductFlat.find({ styleGroupId: item.productId, size: item.size });
-          const targetDoc = docs.find(d =>
-            (d._id?.toString() === item.variantId?.toString()) ||
-            (d.color?.name && generateColorVariantId(item.productId.toString(), d.color.name) === item.variantId?.toString())
-          ) || docs[0];
-          if (targetDoc) {
-            await ProductFlat.updateOne(
-              { _id: targetDoc._id },
-              { $inc: { stock: -item.quantity } },
-              { session }
-            );
-          }
-        }
-
-        merchantIdsToClear.push(order.merchantId.toString());
-      }
-    }
-
-    // === STEP 4: Clear Items from Courier Cart ===
-    const cart = await CourierCart.findOne({ userId }).session(session);
-    if (cart && merchantIdsToClear.length > 0) {
-      cart.items = cart.items.filter(
-        item => item.merchantId && !merchantIdsToClear.includes(item.merchantId.toString())
-      );
-      if (cart.items.length === 0) {
-        cart.couponCode = null;
-        cart.selectedOffers = [];
-      }
-      await cart.save({ session });
-    }
-
-    await session.commitTransaction();
-    session.endSession();
-
-    // 📱 WhatsApp Admin Alert & Merchant Real-Time Alert
-    for (const order of orders) {
-      try {
-        const io = getIO();
-        notifyMerchant(io, order.merchantId, order.toObject ? order.toObject() : order);
-      } catch (socketErr) {
-        console.error('[Socket] Error notifying merchant on verified courier order:', socketErr);
-      }
-
-      sendOrderAlertToWhatsApp({ orderDoc: order, orderType: 'courier' }).catch((err) =>
-        console.error('[WhatsApp Alert] Courier verified order error:', err.message)
-      );
-      sendOrderAlertToTelegram({ orderDoc: order, orderType: 'courier' }).catch((err) =>
-        console.error('[Telegram Alert] Courier verified order error:', err.message)
-      );
-
-      import("../../helperFns/invoiceHelper.js")
-        .then(({ sendOrderInvoiceEmail }) => sendOrderInvoiceEmail(order, { orderType: "courier" }))
-        .catch((err) => console.error("[Invoice] Verified courier invoice email error:", err.message));
-    }
-
-
-    // Log payment success for each order
-    for (const order of orders) {
-      await logAuditEvent({
-        action: "COURIER_PAYMENT_SUCCESS",
-        message: `Courier order payment verified successfully for order #${order._id.toString().slice(-5).toUpperCase()}. Razorpay Payment ID: ${razorpay_payment_id}`,
-        status: "success",
-        courierOrderId: order._id,
-        userId: order.userId,
-        merchantId: order.merchantId,
-        details: {
-          razorpay_order_id,
-          razorpay_payment_id,
-        },
-        req,
+    if (!result.finalized && result.reason === "cancelled") {
+      return res.status(409).json({
+        success: false,
+        message: "This order was cancelled. Any amount charged will be refunded.",
       });
     }
 
-    // Auto-record Inflow in Unified Transaction Ledger
-    try {
-      const { recordTransaction } = await import("../../helperFns/transactionHelper.js");
-      for (const order of orders) {
-        const paymentAmount = order.totalPayable ?? order.totalAmount ?? 0;
-        if (paymentAmount > 0) {
-          await recordTransaction({
-            amount: paymentAmount,
-            type: "credit",
-            category: "customer_payment",
-            source: "system_razorpay",
-            status: "completed",
-            paymentMethod: "razorpay",
-            referenceNumber: razorpay_payment_id || null,
-            recipientType: "user",
-            recipientId: order.userId,
-            recipientDetails: {
-              name: order.deliveryLocation?.name || "",
-              phone: order.deliveryLocation?.phone || "",
-            },
-            orderId: order._id,
-            orderModel: "CourierOrder",
-            courierOrderId: order._id,
-            notes: `Customer payment collected for Courier Order #${order._id.toString().slice(-6).toUpperCase()}`,
-          });
-        }
+    return res.status(200).json({
+      success: true,
+      message: result.finalized ? "Payment verified. Orders confirmed." : "Already paid",
+      orderId: result.orders[0]._id,
+    });
+  } catch (err) {
+    console.error("Verify courier payment error:", err);
+    return res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+/**
+ * GET /courier/orders/:orderId/payment-status
+ * Server-side status for a courier order; reconciles with Razorpay if still pending.
+ */
+const lastCourierReconcileAt = new Map();
+export const getCourierPaymentStatus = async (req, res) => {
+  try {
+    const order = await CourierOrder.findOne({ _id: req.params.orderId, userId: req.user.userId });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+
+    let current = order;
+    if (order.paymentStatus === "pending" && order.orderStatus !== "cancelled") {
+      const last = lastCourierReconcileAt.get(String(order._id)) || 0;
+      if (Date.now() - last > 3000) {
+        lastCourierReconcileAt.set(String(order._id), Date.now());
+        if (lastCourierReconcileAt.size > 5000) lastCourierReconcileAt.clear();
+        const r = await reconcileWithRazorpay(order, "status_poll", "courier");
+        if (r?.finalized || r?.reason === "already_processed") current = await CourierOrder.findById(order._id);
       }
-    } catch (txnLedgerErr) {
-      console.warn("Could not log courier payment to transaction ledger:", txnLedgerErr.message);
     }
 
-    res.status(200).json({
-      success: true,
-      message: "Payment verified. Orders confirmed.",
-      orderId: orders[0]._id,
-    });
-
-  } catch (err) {
-    await session.abortTransaction();
-    session.endSession();
-    console.error("Verify courier payment error:", err);
-    res.status(500).json({ success: false, message: "Server error" });
+    return res.status(200).json(formatPaymentStatusResponse(current, "courier"));
+  } catch (error) {
+    console.error("getCourierPaymentStatus error:", error);
+    return res.status(500).json({ message: "Could not read payment status" });
   }
 };
 
@@ -915,7 +829,13 @@ export const getUserCourierOrders = async (req, res) => {
   const userId = req.user.userId;
 
   try {
-    const orders = await CourierOrder.find({ userId })
+    const orders = await CourierOrder.find({
+      userId,
+      $or: [
+        { paymentStatus: { $ne: 'pending' } },
+        { paymentMethod: 'cod' },
+      ],
+    })
       .sort({ createdAt: -1 })
       .lean();
 
