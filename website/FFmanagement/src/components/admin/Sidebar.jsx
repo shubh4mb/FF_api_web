@@ -56,7 +56,7 @@ function Sidebar({ isOpen, onClose }) {
       {/* Sidebar panel */}
       <aside
         className={`
-          w-64 lg:w-56 bg-slate-800 text-white h-screen fixed left-0 top-0 flex flex-col py-8 shadow-lg z-50
+          w-64 lg:w-56 bg-slate-800 text-white h-dvh fixed left-0 top-0 flex flex-col pt-[max(2rem,calc(1rem+env(safe-area-inset-top,0px)))] pb-[max(2rem,env(safe-area-inset-bottom,0px))] pl-[env(safe-area-inset-left,0px)] shadow-lg z-50
           transition-transform duration-300 ease-in-out
           ${isOpen ? 'translate-x-0' : '-translate-x-full'}
           lg:translate-x-0

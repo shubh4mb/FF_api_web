@@ -2169,7 +2169,7 @@ const EditMerchant = () => {
       {lightbox.isOpen && (
         <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col animate-in fade-in duration-200">
           {/* Lightbox Header */}
-          <div className="p-4 bg-black/50 border-b border-white/10 flex items-center justify-between text-white">
+          <div className="p-4 pt-[max(1rem,env(safe-area-inset-top,0px))] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] bg-black/50 border-b border-white/10 flex items-center justify-between text-white">
             <div className="flex items-center gap-3">
               <FileText className="w-5 h-5 text-amber-400" />
               <div>

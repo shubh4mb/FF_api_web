@@ -126,3 +126,27 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - `FF_api_web/website/FFmanagement/vite.config.js` does **not** currently configure `VitePWA` (unlike `MerchantModule/vite.config.ts`).
   - Neither `MerchantModule` nor `FFmanagement` has a global pull-to-refresh or persistent header refresh button for standalone PWA mode.
 - **Todo:** Add `vite-plugin-pwa` manifest/service worker to `FFmanagement` and add clean pull-to-refresh (or header refresh control) for standalone PWA users in both `FFmanagement` and `MerchantModule`.
+
+## 22. Inventory Search Input Overlap & Cut-Off Status Select (`MerchantModule/src/components/Products/ProductTable.tsx`) — `[DONE]`
+- **Findings:**
+  - On mobile, the search `<input type="text">` inside the `h-7` flex wrapper is sized/styled larger than the wrapper (global CSS `input[type="text"]` / `font-size: 16px`), causing a white input box to overflow/overlap the search bar.
+  - The `"Status: All (10)"` `<select>` pill (`h-7.5`) clips the bottom half of the text on mobile WebKit/Chromium.
+- **Todo:** Fix the search wrapper/input sizing and `<select>` height/padding/line-height so both controls render cleanly without overlap or text clipping.
+
+## 23. Fullscreen Product Image Lightbox Close `'x'` Button Hidden Under iOS Safe Area (`MerchantModule/src/components/Products/ProductDetailsModal.tsx`) — `[DONE]`
+- **Finding:** The fullscreen `previewImageVisible` overlay (`fixed inset-0 z-[2200] p-3`) places its top `'x'` close button inside `p-3` without `env(safe-area-inset-top)`, so on iOS standalone PWA (`black-translucent`) it sits underneath the iOS status bar / Dynamic Island and cannot be tapped.
+- **Todo:** Add `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` padding to the fullscreen lightbox container (and audit other `fixed inset-0` overlays in `MerchantModule`).
+
+## 24. iOS PWA Swipe-Back Returning to Dashboard Instead of History (`MerchantModule`) — `[DONE]`
+- **Finding:** iOS users swiping back in the Merchant PWA are routed to `/merchant/dashboard` instead of the previous route in history.
+- **Todo:** Audit `App.tsx`, `Sidebar.tsx`, `Navbar.tsx`, and page-level `navigate(...)` / `<Navigate>` calls for missing `replace` on redirects or unintended navigation to `/merchant/dashboard`.
+
+## 25. iOS PWA Safe Area Insets Across MerchantModule (`MerchantModule/src/components/layout/Navbar/Navbar.tsx`, `Sidebar.tsx`, etc.) — `[DONE]`
+- **Finding:** `MerchantModule/index.html` uses `viewport-fit=cover` + `apple-mobile-web-app-status-bar-style="black-translucent"`, and `MobileTabBar` handles `env(safe-area-inset-bottom)`, but `Navbar.tsx` `<header>` (`height: 56px; top: 0`) and other fixed/sticky headers/drawers lack `env(safe-area-inset-top)`, causing content to sit under the iOS status bar.
+- **Todo:** Apply `env(safe-area-inset-top/bottom/left/right)` to `Navbar.tsx`, `Sidebar.tsx` mobile drawer, and any other fixed overlays/modals in `MerchantModule`.
+
+## 26. Admin Web (`FFmanagement`) iOS PWA Safe Area Insets (`FF_api_web/website/FFmanagement`) — `[DONE]`
+- **Findings:**
+  - `FF_api_web/website/FFmanagement/index.html` is missing `viewport-fit=cover`, `apple-mobile-web-app-capable`, `apple-mobile-web-app-status-bar-style`, `apple-touch-icon`, and proper title.
+  - `AdminLayout.jsx` sticky header (`h-14 lg:h-16`) and `Sidebar.jsx` mobile drawer lack `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` padding.
+- **Todo:** Add iOS PWA meta tags + `viewport-fit=cover` to `FFmanagement/index.html` and safe-area padding to `AdminLayout.jsx` and `Sidebar.jsx`.

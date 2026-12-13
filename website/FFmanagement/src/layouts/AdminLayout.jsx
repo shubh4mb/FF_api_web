@@ -28,7 +28,7 @@ const AdminLayout = () => {
       {/* Main content area — full width on mobile, offset on desktop */}
       <div className="flex-1 flex flex-col min-h-screen lg:ml-56 transition-all duration-300">
         {/* Top Navbar */}
-        <header className="h-14 lg:h-16 bg-white/80 backdrop-blur-md border-b border-slate-200 flex items-center px-4 lg:px-8 sticky top-0 z-20 gap-3">
+        <header className="h-[calc(3.5rem+env(safe-area-inset-top,0px))] lg:h-[calc(4rem+env(safe-area-inset-top,0px))] pt-[env(safe-area-inset-top,0px)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-8 bg-white/80 backdrop-blur-md border-b border-slate-200 flex items-center sticky top-0 z-20 gap-3">
           {/* Hamburger — mobile only */}
           <button
             onClick={() => setIsSidebarOpen(true)}
@@ -78,7 +78,7 @@ const AdminLayout = () => {
         </header>
 
         {/* Main Body */}
-        <main className="flex-1 p-3 sm:p-5 lg:p-10 animate-in fade-in slide-in-from-bottom-2 duration-500">
+        <main className="flex-1 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-5 lg:p-10 animate-in fade-in slide-in-from-bottom-2 duration-500">
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 lg:p-10 min-h-[calc(100vh-160px)]">
             <Outlet />
           </div>
