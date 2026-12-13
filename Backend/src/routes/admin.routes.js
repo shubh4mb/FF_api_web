@@ -11,6 +11,7 @@ import { addZone, getAllZones, checkZoneOverlap, updateZone, deleteZone } from '
 import { getAppConfig, updateAppConfig, generateDummyReceipt } from '../controllers/adminControllers/appConfig.controllers.js';
 import { getDashboardStats } from '../controllers/adminControllers/dashboard.controllers.js';
 import { verifyAdmin } from '../middleware/adminAuth.middleware.js';
+import { getAdminKidsWaitlist } from '../controllers/userControllers/kidsWaitlist.controllers.js';
 import adminBannerRoutes from './adminBanner.routes.js';
 import adminFinanceRoutes from './adminFinance.routes.js';
 import adminOtaRoutes from './adminOta.routes.js';
@@ -468,6 +469,9 @@ router.patch('/warehouse/orders/:orderId/accept', verifyAdmin, adminAcceptWareho
 router.patch('/warehouse/orders/:orderId/reject', verifyAdmin, adminRejectWarehouseOrder);
 router.patch('/warehouse/orders/:orderId/pack', verifyAdmin, adminPackWarehouseOrder);
 router.post('/warehouse/orders/:orderId/settle', verifyAdmin, settleWarehouseOrder);
+
+// Kids Launch Waitlist
+router.get('/kids-waitlist', verifyAdmin, getAdminKidsWaitlist);
 
 export default router;
 

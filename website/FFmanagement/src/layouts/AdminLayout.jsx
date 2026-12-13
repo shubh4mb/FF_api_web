@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/admin/Sidebar';
-import { LogOut, Menu } from 'lucide-react';
+import { LogOut, Menu, RefreshCw } from 'lucide-react';
 import api, { clearAdminAuthSession } from '../utils/axios.config';
 
 const AdminLayout = () => {
@@ -42,7 +42,15 @@ const AdminLayout = () => {
             Admin Dashboard
           </div>
 
-          <div className="flex items-center gap-2 lg:gap-6">
+          <div className="flex items-center gap-2 lg:gap-4">
+            <button
+              onClick={() => window.location.reload()}
+              className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              title="Refresh App"
+              aria-label="Refresh App"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
             {/* User chip — hide name on very small screens */}
             <div className="hidden sm:flex items-center gap-3 bg-slate-100 py-1.5 px-3 rounded-full border border-slate-200">
               <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-rose-500 to-orange-500 flex items-center justify-center text-white text-xs font-bold shadow-sm">
