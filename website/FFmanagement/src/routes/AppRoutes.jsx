@@ -65,6 +65,7 @@ const AppRoutes = () => {
 
         {/* Protected Admin Routes */}
         <Route path="/admin" element={<ProtectedAdminRoute />}>
+            <Route path="dashboard" element={<Navigate to="/admin" replace />} />
           <Route element={<AdminLayout />}>
             <Route index element={<AdminDashboard />} />
             <Route path="live-orders" element={<LiveOrders />} />
