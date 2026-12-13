@@ -33,7 +33,7 @@ things in the codebase to test. See [../../../ecosystem/TESTING.md](../../../eco
 | `notificationHelper.js` | in-app notification + Expo push, with dead-token pruning |
 | `geoHelpers.js`, `orsHelper.js` | distances, routing |
 | `categoryHelper.js`, `searchHelper.js` | catalogue lookups and search |
-| `nearbyStoreHelper.js` | nearby/warehouse merchant filtering, `isWarehouseLive`, `buildWarehouseExclusionConditions`, store-card partitioning, and `buildGenderVariants` |
+| `nearbyStoreHelper.js` | nearby/warehouse merchant filtering, `isWarehouseLive`, `buildWarehouseExclusionConditions`, `isMerchantInTryAndBuyRange`, `resolveProductAvailabilityFlags`, store-card partitioning, and `buildGenderVariants` |
 | `merchantCatalogHelper.js` | storefront filtering, faceting, shelf grouping, and pagination for `getProductsByMerchantId` |
 | `emailOtpHelper.js` | email OTP purpose allow-list and `resendEmailOtp` session/anti-enumeration state validation |
 | `referralHelper.js` | referral rewards |

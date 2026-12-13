@@ -9,6 +9,7 @@ import {
   buildGenderVariants,
   LIVE_WAREHOUSE_QUERY,
   buildWarehouseExclusionConditions,
+  resolveProductAvailabilityFlags,
 } from '../../helperFns/nearbyStoreHelper.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
@@ -177,13 +178,15 @@ export const getCollectionsForHome = asyncHandler(async (req, res) => {
   }
 
   const activeWarehouseIds = (await Warehouse.find(LIVE_WAREHOUSE_QUERY).select('_id').lean()).map(w => w._id);
+  const nearbyMerchantIdSet = new Set((req.nearbyMerchantIds || []).map(id => id.toString()));
+  const nearbyWarehouseIdSet = new Set((req.nearbyWarehouseIds || []).map(id => id.toString()));
 
   // 3. For each collection, find eligible products
   const result = await Promise.all(collections.map(async (coll) => {
     const flatFilter = buildCollectionProductQuery(coll, eligibleMerchantIds, { gender, activeWarehouseIds });
 
     const flatProducts = await ProductFlat.find(flatFilter)
-      .populate('merchantId', 'isOnline isZoneLive storeName')
+      .populate('merchantId', 'isOnline isZoneLive storeName fulfillmentType')
       .limit(100)
       .lean();
 
@@ -214,10 +217,10 @@ export const getCollectionsForHome = asyncHandler(async (req, res) => {
     const trimmedProducts = products.map(p => {
       const merchant = p.merchantId;
       const merchantIdStr = merchant?._id?.toString() || p.merchantId?.toString();
-
-      const isNearby = req.nearbyMerchantIds?.some(id => id.toString() === merchantIdStr) || false;
-      const isOnline = merchant?.isOnline !== false;
-      const isZoneLive = merchant?.isZoneLive !== false;
+      const availabilityFlags = resolveProductAvailabilityFlags(p, {
+        nearbyMerchantIdSet,
+        nearbyWarehouseIdSet,
+      });
 
       return {
         _id: p.styleGroupId,
@@ -232,9 +235,7 @@ export const getCollectionsForHome = asyncHandler(async (req, res) => {
         discount: p.discount || 0,
         images: p.images,
         color: p.color,
-        isNearby,
-        isOnline,
-        isInstantBuyable: isNearby && isOnline && isZoneLive,
+        ...availabilityFlags,
       };
     });
 
@@ -363,7 +364,7 @@ export const getCollectionDetails = asyncHandler(async (req, res) => {
   else if (sortBy === 'trending') sortOption = { ratings: -1, numReviews: -1 };
 
   const rawProducts = await ProductFlat.find(query)
-    .populate('merchantId', 'isOnline isZoneLive storeName')
+    .populate('merchantId', 'isOnline isZoneLive storeName fulfillmentType')
     .populate('categoryId', 'name')
     .sort(sortOption)
     .lean();
@@ -392,12 +393,16 @@ export const getCollectionDetails = asyncHandler(async (req, res) => {
   const skip = (numPage - 1) * numLimit;
   const paginatedList = uniqueProducts.slice(skip, skip + numLimit);
 
+  const nearbyMerchantIdSet = new Set(nearbyIds.map(id => id.toString()));
+  const nearbyWarehouseIdSet = new Set((req.nearbyWarehouseIds || []).map(id => id.toString()));
+
   const formattedProducts = paginatedList.map(p => {
     const merchant = p.merchantId;
     const merchantIdStr = merchant?._id?.toString() || p.merchantId?.toString();
-    const isNearby = nearbyIds.some(id => id.toString() === merchantIdStr);
-    const isOnline = merchant?.isOnline !== false;
-    const isZoneLive = merchant?.isZoneLive !== false;
+    const availabilityFlags = resolveProductAvailabilityFlags(p, {
+      nearbyMerchantIdSet,
+      nearbyWarehouseIdSet,
+    });
 
     return {
       _id: p.styleGroupId,
@@ -414,9 +419,7 @@ export const getCollectionDetails = asyncHandler(async (req, res) => {
       images: p.images,
       color: p.color,
       categoryName: p.categoryId?.name || '',
-      isNearby,
-      isOnline,
-      isInstantBuyable: isNearby && isOnline && isZoneLive,
+      ...availabilityFlags,
     };
   });
 

@@ -274,6 +274,58 @@ export const resolvePrimaryWarehouseId = (
   return activeIds[0];
 };
 
+/**
+ * Determines whether a merchant is geographically within Try & Buy range
+ * (independent of current online/offline status).
+ *
+ * @param {object|null|undefined} merchant
+ * @param {boolean} isWithinRadius
+ * @returns {boolean}
+ */
+export const isMerchantInTryAndBuyRange = (merchant, isWithinRadius) => {
+  if (!merchant || !isWithinRadius) return false;
+  return merchant.fulfillmentType === 'warehouse' ? true : Boolean(merchant.isZoneLive);
+};
+
+/**
+ * Resolves proximity and online availability flags for collection product cards.
+ * Keeps `isNearby` purely range-based even when a physical store is offline.
+ *
+ * @param {object} product
+ * @param {object} [sets]
+ * @param {Set<string>} [sets.nearbyMerchantIdSet]
+ * @param {Set<string>} [sets.nearbyWarehouseIdSet]
+ * @returns {{ isWarehouseListing: boolean, source: string, isNearby: boolean, isOnline: boolean, isInstantBuyable: boolean }}
+ */
+export const resolveProductAvailabilityFlags = (
+  product,
+  { nearbyMerchantIdSet = new Set(), nearbyWarehouseIdSet = new Set() } = {}
+) => {
+  const merchant =
+    product?.merchantId && typeof product.merchantId === 'object' ? product.merchantId : null;
+  const merchantIdStr = (merchant?._id || product?.merchantId)?.toString();
+  const isWh =
+    product?.source === 'warehouse' ||
+    Boolean(product?.warehouseId) ||
+    merchant?.fulfillmentType === 'warehouse';
+  const whIdStr = (product?.warehouseId?._id || product?.warehouseId)?.toString();
+  const isWhNearby = whIdStr
+    ? nearbyWarehouseIdSet.has(whIdStr)
+    : (isWh && nearbyWarehouseIdSet.size > 0);
+  const isMerchantNearby = merchantIdStr ? nearbyMerchantIdSet.has(merchantIdStr) : false;
+  const isNearby = isWh ? (isWhNearby || isMerchantNearby) : isMerchantNearby;
+  const isOnline = isWh ? true : (merchant?.isOnline !== false);
+  const isZoneLive = isWh ? true : (merchant?.isZoneLive !== false);
+
+  return {
+    isWarehouseListing: isWh,
+    source: isWh ? 'warehouse' : (product?.source || 'shop'),
+    isNearby,
+    isOnline,
+    isInstantBuyable: isNearby && isOnline && isZoneLive,
+  };
+};
+
 function haversineDistanceKm(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const R = 6371;

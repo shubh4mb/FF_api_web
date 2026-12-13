@@ -11,6 +11,8 @@ import {
   isWarehouseLive,
   buildWarehouseExclusionConditions,
   rankNearbyStores,
+  isMerchantInTryAndBuyRange,
+  resolveProductAvailabilityFlags,
 } from './nearbyStoreHelper.js';
 
 test('isConsignmentMerchantNearby matches active assigned warehouses in range', () => {
@@ -240,4 +242,49 @@ test('rankNearbyStores orders Tier 1 recent, Tier 2 nearby online, Tier 3 new on
     ranked.map((s) => s._id),
     ['recent_1', 'near_2km', 'new_online', 'off_near', 'off_far']
   );
+});
+
+test('isMerchantInTryAndBuyRange treats offline in-range live-zone merchants as nearby', () => {
+  assert.equal(
+    isMerchantInTryAndBuyRange({ isOnline: false, isZoneLive: true, fulfillmentType: 'store' }, true),
+    true
+  );
+  assert.equal(
+    isMerchantInTryAndBuyRange({ isOnline: true, isZoneLive: false, fulfillmentType: 'store' }, true),
+    false
+  );
+  assert.equal(
+    isMerchantInTryAndBuyRange({ isOnline: false, isZoneLive: false, fulfillmentType: 'warehouse' }, true),
+    true
+  );
+  assert.equal(
+    isMerchantInTryAndBuyRange({ isOnline: true, isZoneLive: true, fulfillmentType: 'store' }, false),
+    false
+  );
+});
+
+test('resolveProductAvailabilityFlags keeps isNearby true for offline in-range stores and nearby warehouses', () => {
+  const nearbyOffline = resolveProductAvailabilityFlags(
+    {
+      merchantId: { _id: 'm1', isOnline: false, isZoneLive: true },
+      source: 'shop',
+    },
+    { nearbyMerchantIdSet: new Set(['m1']), nearbyWarehouseIdSet: new Set() }
+  );
+  assert.equal(nearbyOffline.isNearby, true);
+  assert.equal(nearbyOffline.isOnline, false);
+  assert.equal(nearbyOffline.isInstantBuyable, false);
+
+  const farMerchantWithNearbyWarehouseStock = resolveProductAvailabilityFlags(
+    {
+      merchantId: { _id: 'm_far', isOnline: false, isZoneLive: true },
+      source: 'warehouse',
+      warehouseId: 'wh1',
+    },
+    { nearbyMerchantIdSet: new Set(), nearbyWarehouseIdSet: new Set(['wh1']) }
+  );
+  assert.equal(farMerchantWithNearbyWarehouseStock.isWarehouseListing, true);
+  assert.equal(farMerchantWithNearbyWarehouseStock.isNearby, true);
+  assert.equal(farMerchantWithNearbyWarehouseStock.isOnline, true);
+  assert.equal(farMerchantWithNearbyWarehouseStock.isInstantBuyable, true);
 });

@@ -11,6 +11,7 @@ import { getRoadDistance } from "../../helperFns/orsHelper.js";
 import { haversineDistance } from "../../helperFns/geoHelpers.js";
 import AppConfig from "../../models/appConfig.model.js";
 import { isBackendInTestMode, isTestMerchant } from "../../helperFns/testModeHelper.js";
+import { isMerchantInTryAndBuyRange } from "../../helperFns/nearbyStoreHelper.js";
 
 
 
@@ -224,7 +225,7 @@ export const getMerchantById = asyncHandler(async (req, res) => {
 
     merchant.distanceKm = Number(roadDistanceKm.toFixed(2));
     merchant.durationMins = durationMins;
-    merchant.isNearby = isNearby && (merchant.fulfillmentType === 'warehouse' ? true : (merchant.isOnline && merchant.isZoneLive));
+    merchant.isNearby = isMerchantInTryAndBuyRange(merchant, isNearby);
   }
 
   return res.status(200).json(new ApiResponse(200, { merchant }, "Merchant retrieved successfully"));
