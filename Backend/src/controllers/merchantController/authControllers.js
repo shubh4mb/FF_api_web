@@ -518,21 +518,10 @@ export const updateMerchantOperatingHours = async (req, res) => {
         console.error("Failed to parse operatingHours in updateMerchantOperatingHours:", e);
       }
     }
-    const { isStoreScheduledOpen } = await import("../../helperFns/storeScheduleHelper.js");
-    const autoStatusMode = hours?.autoStatusMode === 'schedule' ? 'schedule' : 'manual';
-    const weeklySchedule =
-      hours?.weeklySchedule && typeof hours.weeklySchedule === 'object' && !Array.isArray(hours.weeklySchedule)
-        ? hours.weeklySchedule
-        : null;
-    const sanitizedHours = {
-      open: hours?.open || hours?.openTime || "10:00",
-      close: hours?.close || hours?.closeTime || "21:00",
-      daysOpen: Array.isArray(hours?.daysOpen) ? hours.daysOpen : [],
-      autoStatusMode,
-      weeklySchedule,
-    };
+    const { isStoreScheduledOpen, sanitizeOperatingHoursInput } = await import("../../helperFns/storeScheduleHelper.js");
+    const sanitizedHours = sanitizeOperatingHoursInput(hours, 'merchant');
     const updatePayload = { operatingHours: sanitizedHours };
-    if (autoStatusMode === 'schedule') {
+    if (sanitizedHours.autoStatusMode === 'schedule') {
       updatePayload.isOnline = isStoreScheduledOpen({ operatingHours: sanitizedHours });
     }
     const merchant = await Merchant.findByIdAndUpdate(

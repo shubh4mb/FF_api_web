@@ -316,11 +316,12 @@ export const updateMerchantById = asyncHandler(async (req, res) => {
       }
     }
     if (typeof hoursObj === 'object' && hoursObj !== null) {
-      updateData.operatingHours = {
-        open: hoursObj.open || hoursObj.openTime || "09:00",
-        close: hoursObj.close || hoursObj.closeTime || "21:00",
-        daysOpen: Array.isArray(hoursObj.daysOpen) ? hoursObj.daysOpen : [],
-      };
+      const { isStoreScheduledOpen, sanitizeOperatingHoursInput } = await import("../../helperFns/storeScheduleHelper.js");
+      const sanitizedHours = sanitizeOperatingHoursInput(hoursObj, 'admin');
+      updateData.operatingHours = sanitizedHours;
+      if (sanitizedHours.autoStatusMode === 'schedule') {
+        updateData.isOnline = isStoreScheduledOpen({ operatingHours: sanitizedHours });
+      }
     }
   }
 

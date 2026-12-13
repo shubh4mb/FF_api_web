@@ -136,3 +136,20 @@ export async function syncScheduledMerchantsOnlineStatus(MerchantModel, io = nul
   }
   return updatedCount;
 }
+
+export function sanitizeOperatingHoursInput(hours = {}, configuredBy = null) {
+  const autoStatusMode = hours?.autoStatusMode === 'schedule' ? 'schedule' : 'manual';
+  const weeklySchedule =
+    hours?.weeklySchedule && typeof hours.weeklySchedule === 'object' && !Array.isArray(hours.weeklySchedule)
+      ? hours.weeklySchedule
+      : null;
+
+  return {
+    open: hours?.open || hours?.openTime || '10:00',
+    close: hours?.close || hours?.closeTime || '21:00',
+    daysOpen: Array.isArray(hours?.daysOpen) ? hours.daysOpen : [],
+    autoStatusMode,
+    weeklySchedule,
+    ...(configuredBy ? { configuredBy, configuredAt: new Date() } : {}),
+  };
+}

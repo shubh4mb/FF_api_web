@@ -86,7 +86,15 @@ const EditMerchant = () => {
     enableCourierDelivery: false,
     shipsWithinHours: 24,
     acceptsReturns: true,
-    operatingHours: { openTime: '09:00', closeTime: '21:00', daysOpen: DAYS_OF_WEEK },
+    operatingHours: {
+      openTime: '10:00',
+      closeTime: '21:00',
+      daysOpen: DAYS_OF_WEEK,
+      autoStatusMode: 'manual',
+      weeklySchedule: {},
+      configuredBy: null,
+      configuredAt: null,
+    },
     logo: null,
     backgroundImage: null,
     isVerified: false,
@@ -201,9 +209,13 @@ const EditMerchant = () => {
           isKycVerified: m.kyc?.isKycVerified || false,
         },
         operatingHours: {
-          openTime: rawHours.open || rawHours.openTime || '09:00',
+          openTime: rawHours.open || rawHours.openTime || '10:00',
           closeTime: rawHours.close || rawHours.closeTime || '21:00',
           daysOpen: rawHours.daysOpen?.length ? rawHours.daysOpen : DAYS_OF_WEEK,
+          autoStatusMode: rawHours.autoStatusMode === 'schedule' ? 'schedule' : 'manual',
+          weeklySchedule: rawHours.weeklySchedule || {},
+          configuredBy: rawHours.configuredBy || null,
+          configuredAt: rawHours.configuredAt || null,
         },
         fulfillmentType: m.fulfillmentType || 'store',
         isStoreActive: m.isStoreActive !== false,
@@ -335,7 +347,8 @@ const EditMerchant = () => {
   const toggleDayOpen = (day) => {
     setForm(prev => {
       const currentDays = prev.operatingHours?.daysOpen || [];
-      const updated = currentDays.includes(day)
+      const isCurrentlyOpen = currentDays.includes(day);
+      const updated = isCurrentlyOpen
         ? currentDays.filter(d => d !== day)
         : [...currentDays, day];
       return {
@@ -343,9 +356,60 @@ const EditMerchant = () => {
         operatingHours: {
           ...prev.operatingHours,
           daysOpen: updated,
+          weeklySchedule: {
+            ...(prev.operatingHours?.weeklySchedule || {}),
+            [day]: {
+              isOpen: !isCurrentlyOpen,
+              open: prev.operatingHours?.weeklySchedule?.[day]?.open || prev.operatingHours?.openTime || '10:00',
+              close: prev.operatingHours?.weeklySchedule?.[day]?.close || prev.operatingHours?.closeTime || '21:00',
+            },
+          },
         }
       };
     });
+  };
+
+  const applyHoursPreset = (preset) => {
+    const targetDays =
+      preset === 'everyday'
+        ? DAYS_OF_WEEK
+        : preset === 'weekdays'
+          ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
+          : ['Sat', 'Sun'];
+    const nextSchedule = {};
+    DAYS_OF_WEEK.forEach((day) => {
+      nextSchedule[day] = {
+        isOpen: targetDays.includes(day),
+        open: form.operatingHours?.openTime || '10:00',
+        close: form.operatingHours?.closeTime || '21:00',
+      };
+    });
+    setForm(prev => ({
+      ...prev,
+      operatingHours: {
+        ...prev.operatingHours,
+        daysOpen: targetDays,
+        weeklySchedule: nextSchedule,
+      },
+    }));
+  };
+
+  const handleDayScheduleChange = (day, field, value) => {
+    setForm(prev => ({
+      ...prev,
+      operatingHours: {
+        ...prev.operatingHours,
+        weeklySchedule: {
+          ...(prev.operatingHours?.weeklySchedule || {}),
+          [day]: {
+            isOpen: prev.operatingHours?.weeklySchedule?.[day]?.isOpen ?? prev.operatingHours?.daysOpen?.includes(day),
+            open: prev.operatingHours?.weeklySchedule?.[day]?.open || prev.operatingHours?.openTime || '10:00',
+            close: prev.operatingHours?.weeklySchedule?.[day]?.close || prev.operatingHours?.closeTime || '21:00',
+            [field]: value,
+          },
+        },
+      },
+    }));
   };
 
   // --- Image Handling ---
@@ -1658,27 +1722,69 @@ const EditMerchant = () => {
         {/* ========================================================================= */}
         {activeTab === 'operations' && (
           <form onSubmit={handleSaveProfile} className="space-y-8">
-            {/* Operating Hours */}
+            {/* Operating Hours & Automation */}
             <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs">
-              <h3 className="text-lg font-bold text-slate-900 mb-6 flex items-center gap-2">
-                <Clock className="w-5 h-5 text-slate-700" />
-                Store Operating Hours & Schedule
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-slate-700" />
+                  Store Operating Hours &amp; Status Automation
+                </h3>
+                {form.operatingHours?.configuredBy && (
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                    Configured by: {form.operatingHours.configuredBy === 'admin' ? 'Admin' : 'Merchant'}
+                  </span>
+                )}
+              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-6">
+              {/* Status Automation Mode */}
+              <div className="mb-6">
+                <label className="block text-xs font-bold text-slate-600 uppercase mb-2">Online / Offline Mode</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setForm(prev => ({ ...prev, operatingHours: { ...prev.operatingHours, autoStatusMode: 'manual' } }))}
+                    className={`p-3.5 rounded-xl border text-left transition-all ${
+                      form.operatingHours?.autoStatusMode !== 'schedule'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-900 border-slate-200'
+                    }`}
+                  >
+                    <div className="text-sm font-bold">Manual Toggle</div>
+                    <div className={`text-xs mt-0.5 ${form.operatingHours?.autoStatusMode !== 'schedule' ? 'text-slate-300' : 'text-slate-500'}`}>
+                      Merchant toggles Online/Offline manually.
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm(prev => ({ ...prev, operatingHours: { ...prev.operatingHours, autoStatusMode: 'schedule' } }))}
+                    className={`p-3.5 rounded-xl border text-left transition-all ${
+                      form.operatingHours?.autoStatusMode === 'schedule'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-900 border-slate-200'
+                    }`}
+                  >
+                    <div className="text-sm font-bold">Automatic (IST Schedule)</div>
+                    <div className={`text-xs mt-0.5 ${form.operatingHours?.autoStatusMode === 'schedule' ? 'text-slate-300' : 'text-slate-500'}`}>
+                      Automatically opens &amp; closes store on IST schedule.
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 uppercase mb-2">Opening Time</label>
+                  <label className="block text-xs font-bold text-slate-600 uppercase mb-2">Default Opening Time</label>
                   <input
                     type="time"
                     name="operatingHours.openTime"
-                    value={form.operatingHours?.openTime || '09:00'}
+                    value={form.operatingHours?.openTime || '10:00'}
                     onChange={handleChange}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-semibold focus:bg-white focus:border-slate-900 outline-hidden transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 uppercase mb-2">Closing Time</label>
+                  <label className="block text-xs font-bold text-slate-600 uppercase mb-2">Default Closing Time</label>
                   <input
                     type="time"
                     name="operatingHours.closeTime"
@@ -1689,24 +1795,69 @@ const EditMerchant = () => {
                 </div>
               </div>
 
+              {/* Repeat Presets */}
+              <div className="mb-6">
+                <label className="block text-xs font-bold text-slate-600 uppercase mb-2">Apply Repeat Preset</label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { key: 'everyday', label: 'Every Day (Mon–Sun)' },
+                    { key: 'weekdays', label: 'Weekdays (Mon–Fri)' },
+                    { key: 'weekends', label: 'Weekends (Sat–Sun)' },
+                  ].map((p) => (
+                    <button
+                      key={p.key}
+                      type="button"
+                      onClick={() => applyHoursPreset(p.key)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-200 bg-slate-50 hover:bg-slate-900 hover:text-white transition-all"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-bold text-slate-600 uppercase mb-3">Service Days</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                <label className="block text-xs font-bold text-slate-600 uppercase mb-3">Per-Day Schedule &amp; Overrides</label>
+                <div className="space-y-2">
                   {DAYS_OF_WEEK.map(day => {
-                    const isOpen = form.operatingHours?.daysOpen?.includes(day);
+                    const daySched = form.operatingHours?.weeklySchedule?.[day];
+                    const isOpen = daySched ? daySched.isOpen : form.operatingHours?.daysOpen?.includes(day);
+                    const openVal = daySched?.open || form.operatingHours?.openTime || '10:00';
+                    const closeVal = daySched?.close || form.operatingHours?.closeTime || '21:00';
                     return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => toggleDayOpen(day)}
-                        className={`py-3 px-2 rounded-xl text-xs font-bold transition-all border text-center ${
-                          isOpen
-                            ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                            : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {day}
-                      </button>
+                      <div key={day} className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50">
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => toggleDayOpen(day)}
+                            className={`w-14 py-2 rounded-lg text-xs font-bold transition-all border text-center ${
+                              isOpen
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white text-slate-400 border-slate-200'
+                            }`}
+                          >
+                            {day}
+                          </button>
+                          <span className="text-xs font-semibold text-slate-600">{isOpen ? 'Open' : 'Closed'}</span>
+                        </div>
+                        {isOpen && (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="time"
+                              value={openVal}
+                              onChange={(e) => handleDayScheduleChange(day, 'open', e.target.value)}
+                              className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                            />
+                            <span className="text-xs text-slate-400 font-bold">to</span>
+                            <input
+                              type="time"
+                              value={closeVal}
+                              onChange={(e) => handleDayScheduleChange(day, 'close', e.target.value)}
+                              className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                            />
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
