@@ -94,3 +94,35 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
 - **Requirement:**
   - Add a gliding active indicator on the left category rail when switching categories.
   - Auto-scroll the left category rail to bring the pre-selected category (when navigated from the top category strip) into view.
+
+## 15. Right-Edge Screen Transition Gap/Stutter on Main Tabs (`FlashFitsv2`) — `[DONE]`
+- **Symptom:** Navigating away from any of the 5 main tabs and returning briefly shows a white vertical gap/shift along the right edge before snapping into place (visible in screenshot `media_1797137062382_5b6f1631.jpg`).
+- **Todo:** Inspect `(app)/_layout.tsx` Stack transition / `react-native-screens` (`detachInactiveScreens`, `contentStyle: { backgroundColor }`, `animation`) and tab screen layout width so returning from pushed screens never flashes a right-edge gap.
+
+## 16. Preserve Manual Location Across Background Resume (`FlashFitsv2/context/AddressContext.tsx`) — `[DONE]`
+- **Symptom & Requirement:** `AppState` resume already checks `isManualLocationRef.current`, yet switching away and returning still reverts to current GPS location in some cases (e.g. when selecting a saved address or when `isManualLocationRef` resets/races).
+- **Todo:** Ensure any user-chosen address/manual location stays pinned across background/foreground resumes, only reverting to live GPS on fresh cold app launch (or after an extended inactivity window if desired).
+
+## 17. "Send a gift anywhere in India" Courier Info Card (`FlashFitsv2/app/(app)/(tabs)/explore.tsx`) — `[DONE (Removed for now; admin-wired Courier/Gift banner deferred)]`
+- **Finding:** Currently a static info banner (`explore.tsx:253-271`) with hardcoded `"Flat ₹40 delivery"` copy — it is not interactive and does not read an admin-configured offer.
+- **Todo:** Make it actionable (navigate to Courier / Gift-friendly collection or open a brief Courier info modal explaining how Pan-India delivery works) and sync delivery fee text with server config/offers rather than hardcoding.
+
+## 18. Gender Switcher Gliding Pill Lag (`FlashFitsv2/components/layout/MainHeader.tsx`) — `[DONE]`
+- **Finding:** `genderGliderX` updates inside `useEffect([selectedGender])` *after* React commits `setSelectedGender(g)` and all home/tab sections re-render simultaneously, delaying the glider animation.
+- **Todo:** Drive `genderGliderX` immediately in `onPress` (before/alongside `startTransition(() => setSelectedGender(g))`) so the pill glides instantaneously while heavy tab content updates asynchronously.
+
+## 19. Category Marquee Stuttering in Production Builds (`FlashFitsv2/components/layout/MainHeader.tsx` + `babel.config.js`) — `[DONE]`
+- **Findings:**
+  - `babel.config.js` only lists `babel-preset-expo` and `nativewind/babel` (check Reanimated Babel plugin + worklet compilation).
+  - `MainHeader` updates `keywordIndex` every few seconds via `setState`, triggering a full re-render of `displayCategories.map(...)` + `expo-image` nodes inside the Reanimated track, causing periodic frame drops even in prod builds.
+- **Todo:** Isolate the rotating search keyword into its own tiny child component (`React.memo`) and memoize the category strip items (`React.memo`) so `MainHeader` never re-renders the marquee track during typing/keyword ticks.
+
+## 20. Kids "Notify Me When Drops Go Live" Persistence & Admin Visibility (`FlashFitsv2` + `FF_api_web` + `FFmanagement`) — `[DONE]`
+- **Finding:** `KidsComingSoonSection.tsx:35-40` only toggles local React state `isNotified` — it is NOT saved to MongoDB and has no backend endpoint or Admin Panel list.
+- **Todo:** Add a `KidsWaitlist` / `LaunchNotify` endpoint + model in `FF_api_web`, persist user/guest notification opt-ins from `KidsComingSoonSection`, and display waitlist signups in `FF_api_web/website/FFmanagement`.
+
+## 21. Admin Web (`FFmanagement`) PWA + Pull-to-Refresh / Header Refresh (`FF_api_web/website/FFmanagement` + `MerchantModule`) — `[DONE]`
+- **Findings:**
+  - `FF_api_web/website/FFmanagement/vite.config.js` does **not** currently configure `VitePWA` (unlike `MerchantModule/vite.config.ts`).
+  - Neither `MerchantModule` nor `FFmanagement` has a global pull-to-refresh or persistent header refresh button for standalone PWA mode.
+- **Todo:** Add `vite-plugin-pwa` manifest/service worker to `FFmanagement` and add clean pull-to-refresh (or header refresh control) for standalone PWA users in both `FFmanagement` and `MerchantModule`.

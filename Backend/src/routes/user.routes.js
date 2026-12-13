@@ -17,6 +17,7 @@ import {
 } from '../controllers/userControllers/wishlist.controllers.js';
 import { addToRecentlyViewed, getMyRecentlyViewed } from '../controllers/userControllers/recentlyViewed.controllers.js';
 import { getNearbyMerchants } from '../controllers/userControllers/merchant.controllers.js';
+import { subscribeKidsWaitlist, getKidsWaitlistStatus } from '../controllers/userControllers/kidsWaitlist.controllers.js';
 
 import { checkDeliveryAvailability } from '../controllers/adminControllers/zone.controllers.js';
 import { resolveNearbyMerchants } from '../middleware/nearbyMerchants.middleware.js';
@@ -712,5 +713,9 @@ router.post('/warehouse/orders/courier/create', authMiddleware, createWarehouseC
 // My warehouse orders
 router.get('/warehouse/orders/my-orders', authMiddleware, getMyWarehouseOrders);
 router.get('/warehouse/orders/:orderId', authMiddleware, getWarehouseOrderDetail);
+
+// Kids drop waitlist
+router.post('/kids-waitlist', authMiddlewareOptional, subscribeKidsWaitlist);
+router.get('/kids-waitlist/status', authMiddlewareOptional, getKidsWaitlistStatus);
 
 export default router;

@@ -36,6 +36,7 @@ import OrderCancellations from '../pages/admin/OrderCancellations';
 import UnresponsiveRiderReports from '../pages/admin/UnresponsiveRiderReports';
 import AuditLogs from '../pages/admin/AuditLogs';
 import BroadcastNotifications from '../pages/admin/BroadcastNotifications';
+import KidsWaitlist from '../pages/admin/KidsWaitlist';
 import SalesLeads from '../pages/admin/SalesLeads';
 import AddLead from '../pages/admin/leads/AddLead';
 import LeadDetails from '../pages/admin/leads/LeadDetails';
@@ -103,6 +104,7 @@ const AppRoutes = () => {
             <Route path="unresponsive-riders" element={<UnresponsiveRiderReports />} />
             <Route path="audit-logs" element={<AuditLogs />} />
             <Route path="notifications" element={<BroadcastNotifications />} />
+            <Route path="kids-waitlist" element={<KidsWaitlist />} />
             <Route path="return-issues" element={<ReturnIssues />} />
             <Route path="warehouses" element={<WarehouseManagement />} />
             <Route path="warehouse-products" element={<WarehouseProducts />} />
