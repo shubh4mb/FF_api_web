@@ -143,11 +143,11 @@ const appConfigSchema = new mongoose.Schema(
             },
             minVersionAndroid: {
                 type: String,
-                default: "1.1.4",
+                default: "1.1.6",
             },
             latestVersionAndroid: {
                 type: String,
-                default: "1.1.4",
+                default: "1.1.6",
             },
             storeUrl: {
                 type: String,

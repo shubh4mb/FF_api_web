@@ -119,8 +119,8 @@ export const getAppVersionPolicy = async (req, res) => {
                 : "https://apps.apple.com/app/com.flashfits.app");
 
         // Resolve platform-specific versions with backwards-compatible defaults
-        const defaultAndroidMinVersion = app === "customer" ? "1.1.4" : "1.0.0";
-        const defaultAndroidLatestVersion = app === "customer" ? "1.1.4" : "1.0.0";
+        const defaultAndroidMinVersion = app === "customer" ? "1.1.6" : "1.0.0";
+        const defaultAndroidLatestVersion = app === "customer" ? "1.1.6" : "1.0.0";
 
         const minVersion = isIos
             ? (versionPolicy.minVersionIos || versionPolicy.minVersion || "1.0.0")
