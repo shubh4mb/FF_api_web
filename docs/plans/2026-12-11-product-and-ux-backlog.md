@@ -150,3 +150,35 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - `FF_api_web/website/FFmanagement/index.html` is missing `viewport-fit=cover`, `apple-mobile-web-app-capable`, `apple-mobile-web-app-status-bar-style`, `apple-touch-icon`, and proper title.
   - `AdminLayout.jsx` sticky header (`h-14 lg:h-16`) and `Sidebar.jsx` mobile drawer lack `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` padding.
 - **Todo:** Add iOS PWA meta tags + `viewport-fit=cover` to `FFmanagement/index.html` and safe-area padding to `AdminLayout.jsx` and `Sidebar.jsx`.
+
+## 27. "You May Like" Personalized Feed (Shopping & Search History) (`FF_api_web` + `FlashFitsv2`) — `[PLANNED]`
+- **Current State:**
+  - `getYouMayLikeProducts` (`Backend/src/controllers/userControllers/product.controllers.js:1405-1467`) requires a single `subCategoryId` and only returns similar items for one product.
+  - `recommendedProducts` (`product.controllers.js:568-810`) only uses wishlist/cart anchor items and ignores past orders and search queries.
+- **Planned Architecture (High-Concurrency Safe):**
+  1. **Compact User Preference Profile:** Store a small capped `preferenceProfile` on `User` (or `UserPreference` doc): top 5 `subCategoryId`s, top 5 `brandId`s, recent 5–10 search keywords/categories, and preferred gender/price band.
+  2. **Async / Non-Blocking Signal Updates:** Update profile asynchronously on order completion (`order.controllers.js`) and search submit (never on keystrokes; debounced/fire-and-forget so checkout & search stay fast).
+  3. **Indexed `ProductFlat` Query:** Fetch candidates from denormalized `ProductFlat` via indexed `$in` on top `subCategoryId`s / `brandId`s / tags + `activeCatalogQuery` + nearby merchant filter + `.limit(...)` (no cross-collection order scans or unindexed `$regex` on read).
+  4. **Caching & Graceful Fallback:** Cache personalized feed per `(userId, zoneId, gender)` for 5–15 min (Redis / bounded LRU). For guests, cold-start users, or timeout fallback, serve cached `trendingProducts` / zone popular items.
+
+## 28. "Trending Now" Admin & Merchant Curation + Nearby Merchant Priority (`FF_api_web` + `MerchantModule` + `FFmanagement`) — `[PLANNED]`
+- **Current State:** `trendingProducts` (`Backend/src/controllers/userControllers/product.controllers.js:538-565`) sorts `ProductFlat` solely by `{ numReviews: -1, ratings: -1 }` after `buildNearbyTAndBFilter(req)` — no admin or merchant curation flags exist.
+- **Recommended Hybrid Design:**
+  1. **Data Model (`Product` / `ProductFlat`):**
+     - `isMerchantTrending: Boolean` (merchant-nominated)
+     - `isAdminTrending: Boolean` (admin-featured)
+     - `isTrendingBlocked: Boolean` (admin kill-switch so admin can remove/block any merchant-nominated item without the merchant immediately re-enabling it)
+     - `trendingPriority: Number` (optional admin boost/pin order)
+  2. **Merchant UX (Both Places):**
+     - Toggle `"Feature in Trending Now"` on **Add/Edit Product** (shows remaining quota, e.g. `2/5 slots used`).
+     - Dedicated **Trending Products** view/filter in `MerchantModule` (e.g. under Inventory / Promotions) so merchants can manage all their nominated SKUs in one place without opening products one by one.
+  3. **Slot Quota + Organic Backfill (Never Empty):**
+     - Cap each merchant to **3–5 active Trending slots** (prevents one store from flooding the rail).
+     - **Ranking in `trendingProducts`:** Tier 1: Nearby curated items (`isAdminTrending` / `isMerchantTrending && !isTrendingBlocked`, nearby shops first by distance) → Tier 2: Non-nearby/courier curated items (if needed) → Tier 3: Organic backfill (`numReviews`, `ratings`, recent order velocity) so the rail is always full.
+  4. **Admin Control (`FFmanagement`):** Dedicated **Trending Now Manager** to view all curated items, pin/add any merchant's product, or remove/block (`isTrendingBlocked: true`) any item.
+
+## 29. Admin Web (`FFmanagement`) Mobile Responsiveness Fixes (`FF_api_web/website/FFmanagement`) — `[PLANNED]`
+- **Spotted Issues:**
+  - **Tables overflowing mobile viewports (missing `overflow-x-auto` wrapper):** `src/pages/admin/AttributeManagement.jsx:395`, `Hubs.jsx:145`, `ReturnIssues.jsx:388`, `ZipCoverRequests.jsx:97`, `Zones.jsx:104`, and `src/components/admin/ProductDetailsModal.jsx:305`.
+  - **Fixed large element widths clipping on 360px–430px screens:** `src/components/admin/Table.jsx:143` (`min-w-[240px]`), `MerchantStatus.jsx:507` (`min-w-[260px]`), `SupportTickets.jsx:554` (`w-[260px]`), `ZipCoverRequests.jsx:119` (`w-[250px]`), and `Category.jsx:196` (`w-[240px]`).
+  - **Excessive nested padding & toolbar crowding on mobile:** `AdminLayout.jsx` (`p-3` outer + `p-4` inner card wrapper shrinks usable width on phones); filter bars and page headers across admin pages need responsive `flex-wrap`, full-width mobile inputs/selects (`w-full sm:w-[...]`), and card-list fallbacks for dense tables.
