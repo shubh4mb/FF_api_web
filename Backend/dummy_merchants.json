@@ -1,0 +1,1424 @@
+[
+  {
+    "_id": "69af1971a183698f66d87818",
+    "shopName": "H&M",
+    "ownerName": "Hari Mon",
+    "email": "hm.kochi@gmail.com",
+    "phoneNumber": "+919876543210",
+    "isOnline": true,
+    "shopDescription": "Premium fashion store offering clothing for Men, Women and Kids.",
+    "logo": {
+      "public_id": "merchant_logos/g7xnzhmoxqtdgjxhtduh",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Shirts", "T-Shirts", "Jeans", "Dresses", "Kids Wear"],
+    "genderCategory": ["Men", "Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kaloor - Kadavanthara Road",
+      "landmark": "Near Kaloor Metro Station",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682017",
+      "latitude": 10.007209,
+      "longitude": 76.289116,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.289116, 10.007209]
+      }
+    },
+    "documents": {
+      "gstNumber": "32ABCDE1234F1Z5"
+    },
+    "earnings": {
+      "pendingBalance": 12500,
+      "paidBalance": 154250
+    },
+    "bankDetails": {
+      "accountHolderName": "Hari Mon",
+      "accountNumber": "123456789012",
+      "ifscCode": "SBIN0001234",
+      "bankName": "State Bank of India",
+      "upiId": "harimon@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "ABCDE1234F", "verified": true },
+      "gst": { "verified": true },
+      "businessProof": { "verified": true },
+      "bankProof": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:00",
+      "close": "21:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.6,
+    "reviewCount": 328,
+    "stats": {
+      "totalProducts": 245,
+      "totalOrders": 1287,
+      "totalReturns": 89
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87819",
+    "shopName": "Zara Kochi",
+    "ownerName": "Abraham Koshy",
+    "email": "zara.kochi@gmail.com",
+    "phoneNumber": "+919847012345",
+    "isOnline": true,
+    "shopDescription": "Trendy and modern European fashion collections.",
+    "logo": {
+      "public_id": "merchant_logos/zara_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Dresses", "Blazers", "Trousers", "Shirts"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66608",
+    "zoneName": "Edapally",
+    "isZoneLive": true,
+    "address": {
+      "street": "Lulu Mall, NH 66",
+      "landmark": "Lulu Entrance Gate 2",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682024",
+      "latitude": 10.0242,
+      "longitude": 76.3101,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3101, 10.0242]
+      }
+    },
+    "documents": {
+      "gstNumber": "32ZARACDE1234FZ"
+    },
+    "earnings": {
+      "pendingBalance": 8500,
+      "paidBalance": 94300
+    },
+    "bankDetails": {
+      "accountHolderName": "Abraham Koshy",
+      "accountNumber": "987654321015",
+      "ifscCode": "HDFC0000003",
+      "bankName": "HDFC Bank",
+      "upiId": "zarakochi@okhdfcbank",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "ZARAP1234X", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "10:00",
+      "close": "22:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.7,
+    "reviewCount": 412,
+    "stats": {
+      "totalProducts": 310,
+      "totalOrders": 1945,
+      "totalReturns": 120
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87820",
+    "shopName": "Westside Kadavanthra",
+    "ownerName": "Ramesh Kumar",
+    "email": "westside.kadavanthra@gmail.com",
+    "phoneNumber": "+919447012345",
+    "isOnline": true,
+    "shopDescription": "Elegant ethnic wear and casual western clothing.",
+    "logo": {
+      "public_id": "merchant_logos/westside_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Sole Proprietor",
+    "category": ["Kurtas", "Leggings", "Top Wear", "Shirts"],
+    "genderCategory": ["Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66609",
+    "zoneName": "Kadavanthra",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kaloor - Kadavanthara Road",
+      "landmark": "Opposite Rajiv Gandhi Indoor Stadium",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682020",
+      "latitude": 9.9670,
+      "longitude": 76.2990,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2990, 9.9670]
+      }
+    },
+    "documents": {
+      "gstNumber": "32WSTSD1234F1Z1"
+    },
+    "earnings": {
+      "pendingBalance": 5000,
+      "paidBalance": 62000
+    },
+    "bankDetails": {
+      "accountHolderName": "Ramesh Kumar",
+      "accountNumber": "112233445566",
+      "ifscCode": "ICIC0000021",
+      "bankName": "ICICI Bank",
+      "upiId": "westsidekdv@okicici",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "WSTSP1234A", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 12,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    },
+    "rating": 4.4,
+    "reviewCount": 185,
+    "stats": {
+      "totalProducts": 150,
+      "totalOrders": 745,
+      "totalReturns": 45
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87821",
+    "shopName": "Max Fashion MG Road",
+    "ownerName": "Sanjay Pillai",
+    "email": "max.mgroad@gmail.com",
+    "phoneNumber": "+919744123456",
+    "isOnline": true,
+    "shopDescription": "Trendy and affordable everyday fashion collections.",
+    "logo": {
+      "public_id": "merchant_logos/max_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Partnership",
+    "category": ["T-Shirts", "Jeans", "Shorts", "Frocks"],
+    "genderCategory": ["Men", "Kids"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "MG Road, Shenoys",
+      "landmark": "Near Shenoys Theatre",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682011",
+      "latitude": 9.9755,
+      "longitude": 76.2798,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2798, 9.9755]
+      }
+    },
+    "documents": {
+      "gstNumber": "32MAXFD1234F1Z8"
+    },
+    "earnings": {
+      "pendingBalance": 7500,
+      "paidBalance": 115000
+    },
+    "bankDetails": {
+      "accountHolderName": "Sanjay Pillai",
+      "accountNumber": "223344556677",
+      "ifscCode": "BARB0KRLSHN",
+      "bankName": "Bank of Baroda",
+      "upiId": "maxmgroad@okbaroda",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "MAXFP1234Z", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.3,
+    "reviewCount": 298,
+    "stats": {
+      "totalProducts": 280,
+      "totalOrders": 1420,
+      "totalReturns": 92
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87822",
+    "shopName": "Allen Solly Edapally",
+    "ownerName": "Varun Thomas",
+    "email": "allensolly.edapally@gmail.com",
+    "phoneNumber": "+919567123456",
+    "isOnline": true,
+    "shopDescription": "Premium smart casuals and formal clothing.",
+    "logo": {
+      "public_id": "merchant_logos/allensolly_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Sole Proprietor",
+    "category": ["Shirts", "Trousers", "Polos", "Skirts"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66608",
+    "zoneName": "Edapally",
+    "isZoneLive": true,
+    "address": {
+      "street": "Toll Junction, NH 66",
+      "landmark": "Near Toll Gate",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682024",
+      "latitude": 10.0275,
+      "longitude": 76.3115,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3115, 10.0275]
+      }
+    },
+    "documents": {
+      "gstNumber": "32ALSOL1234F1Z9"
+    },
+    "earnings": {
+      "pendingBalance": 18200,
+      "paidBalance": 245000
+    },
+    "bankDetails": {
+      "accountHolderName": "Varun Thomas",
+      "accountNumber": "334455667788",
+      "ifscCode": "FDRL0001005",
+      "bankName": "Federal Bank",
+      "upiId": "allensolly@okfederal",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "ALSOP1234Y", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.5,
+    "reviewCount": 210,
+    "stats": {
+      "totalProducts": 190,
+      "totalOrders": 890,
+      "totalReturns": 50
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87823",
+    "shopName": "Fabindia Kaloor",
+    "ownerName": "Maya Menon",
+    "email": "fabindia.kaloor@gmail.com",
+    "phoneNumber": "+919495123456",
+    "isOnline": true,
+    "shopDescription": "Handcrafted Indian ethnic wear and craft products.",
+    "logo": {
+      "public_id": "merchant_logos/fabindia_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Kurtas", "Sarees", "Nehru Jackets", "Dupattas"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kaloor Junction",
+      "landmark": "Opposite Kaloor Bus Stand",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682017",
+      "latitude": 10.0076,
+      "longitude": 76.2885,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2885, 10.0076]
+      }
+    },
+    "documents": {
+      "gstNumber": "32FABIN1234F1Z7"
+    },
+    "earnings": {
+      "pendingBalance": 9300,
+      "paidBalance": 182000
+    },
+    "bankDetails": {
+      "accountHolderName": "Maya Menon",
+      "accountNumber": "445566778899",
+      "ifscCode": "IDIB000K012",
+      "bankName": "Indian Bank",
+      "upiId": "fabindiakaloor@okindian",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "FABIP1234W", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:00",
+      "close": "21:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.6,
+    "reviewCount": 167,
+    "stats": {
+      "totalProducts": 140,
+      "totalOrders": 612,
+      "totalReturns": 28
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87824",
+    "shopName": "Trends Kadavanthra",
+    "ownerName": "Nithin Paul",
+    "email": "trends.kadavanthra@gmail.com",
+    "phoneNumber": "+919656123456",
+    "isOnline": true,
+    "shopDescription": "Popular family clothing store with modern collections.",
+    "logo": {
+      "public_id": "merchant_logos/trends_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["T-Shirts", "Jeans", "Tops", "Leggings"],
+    "genderCategory": ["Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66609",
+    "zoneName": "Kadavanthra",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kadavanthra Junction",
+      "landmark": "Near Metro Pillar 820",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682020",
+      "latitude": 9.9678,
+      "longitude": 76.2982,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2982, 9.9678]
+      }
+    },
+    "documents": {
+      "gstNumber": "32TRNDS1234F1Z6"
+    },
+    "earnings": {
+      "pendingBalance": 14500,
+      "paidBalance": 298000
+    },
+    "bankDetails": {
+      "accountHolderName": "Nithin Paul",
+      "accountNumber": "556677889900",
+      "ifscCode": "SIBL0000085",
+      "bankName": "South Indian Bank",
+      "upiId": "trendskadavanthra@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "TRNDP1234K", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.2,
+    "reviewCount": 380,
+    "stats": {
+      "totalProducts": 420,
+      "totalOrders": 2490,
+      "totalReturns": 190
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87825",
+    "shopName": "US Polo Assn Palarivattom",
+    "ownerName": "Rajesh Kumar S",
+    "email": "uspolo.palarivattom@gmail.com",
+    "phoneNumber": "+919446123456",
+    "isOnline": true,
+    "shopDescription": "Official polo shirts and lifestyle clothing.",
+    "logo": {
+      "public_id": "merchant_logos/uspolo_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Partnership",
+    "category": ["Polos", "Shirts", "Chinos", "Jackets"],
+    "genderCategory": ["Men", "Kids"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Palarivattom Bypass",
+      "landmark": "Near Palarivattom Junction",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682025",
+      "latitude": 10.0071,
+      "longitude": 76.3075,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3075, 10.0071]
+      }
+    },
+    "documents": {
+      "gstNumber": "32USPOL1234F1Z4"
+    },
+    "earnings": {
+      "pendingBalance": 16000,
+      "paidBalance": 187000
+    },
+    "bankDetails": {
+      "accountHolderName": "Rajesh Kumar S",
+      "accountNumber": "667788990011",
+      "ifscCode": "SBIN0070385",
+      "bankName": "State Bank of India",
+      "upiId": "uspolopalarivattom@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "USPOP1234L", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 12,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "10:00",
+      "close": "22:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.5,
+    "reviewCount": 142,
+    "stats": {
+      "totalProducts": 120,
+      "totalOrders": 598,
+      "totalReturns": 30
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87826",
+    "shopName": "Puma Store Edapally",
+    "ownerName": "Antony George",
+    "email": "puma.edapally@gmail.com",
+    "phoneNumber": "+919846123456",
+    "isOnline": true,
+    "shopDescription": "Athletic shoes, sportswear, and running gear.",
+    "logo": {
+      "public_id": "merchant_logos/puma_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Activewear", "T-Shirts", "Trackpants", "Jackets"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66608",
+    "zoneName": "Edapally",
+    "isZoneLive": true,
+    "address": {
+      "street": "NH 66, Edapally",
+      "landmark": "Near Oberon Mall",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682024",
+      "latitude": 10.0135,
+      "longitude": 76.3112,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3112, 10.0135]
+      }
+    },
+    "documents": {
+      "gstNumber": "32PUMAS1234F1Z3"
+    },
+    "earnings": {
+      "pendingBalance": 22400,
+      "paidBalance": 341000
+    },
+    "bankDetails": {
+      "accountHolderName": "Antony George",
+      "accountNumber": "778899001122",
+      "ifscCode": "HDFC0000103",
+      "bankName": "HDFC Bank",
+      "upiId": "pumaedapally@okhdfcbank",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "PUMAP1234M", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.6,
+    "reviewCount": 274,
+    "stats": {
+      "totalProducts": 210,
+      "totalOrders": 1390,
+      "totalReturns": 75
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87827",
+    "shopName": "Fabindia Kadavanthra",
+    "ownerName": "Divya Nair",
+    "email": "fabindia.kadavanthra@gmail.com",
+    "phoneNumber": "+919745123456",
+    "isOnline": true,
+    "shopDescription": "Traditional and handcrafted clothing and products.",
+    "logo": {
+      "public_id": "merchant_logos/fabindia_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Kurtas", "Salwars", "Jackets", "Shirts"],
+    "genderCategory": ["Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66609",
+    "zoneName": "Kadavanthra",
+    "isZoneLive": true,
+    "address": {
+      "street": "Panampilly Nagar",
+      "landmark": "Near Panampilly Nagar Park",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682036",
+      "latitude": 9.9655,
+      "longitude": 76.2928,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2928, 9.9655]
+      }
+    },
+    "documents": {
+      "gstNumber": "32FABKD1234F1Z1"
+    },
+    "earnings": {
+      "pendingBalance": 11200,
+      "paidBalance": 154000
+    },
+    "bankDetails": {
+      "accountHolderName": "Divya Nair",
+      "accountNumber": "889900112233",
+      "ifscCode": "ICIC0000062",
+      "bankName": "ICICI Bank",
+      "upiId": "fabindiakdv@okicici",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "FABKP1234N", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    },
+    "rating": 4.5,
+    "reviewCount": 112,
+    "stats": {
+      "totalProducts": 130,
+      "totalOrders": 520,
+      "totalReturns": 20
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87828",
+    "shopName": "Lifestyle Kaloor",
+    "ownerName": "Faisal Khan",
+    "email": "lifestyle.kaloor@gmail.com",
+    "phoneNumber": "+919562123456",
+    "isOnline": true,
+    "shopDescription": "Trendy styles, western wear and matching accessories.",
+    "logo": {
+      "public_id": "merchant_logos/lifestyle_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["T-Shirts", "Shirts", "Dresses", "Topwear"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kaloor - Kadavanthara Road",
+      "landmark": "Near Gokulam Park Hotel",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682017",
+      "latitude": 10.0028,
+      "longitude": 76.2945,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2945, 10.0028]
+      }
+    },
+    "documents": {
+      "gstNumber": "32LFSTL1234F1Z0"
+    },
+    "earnings": {
+      "pendingBalance": 20500,
+      "paidBalance": 312000
+    },
+    "bankDetails": {
+      "accountHolderName": "Faisal Khan",
+      "accountNumber": "990011223344",
+      "ifscCode": "AXIS0000002",
+      "bankName": "Axis Bank",
+      "upiId": "lifestylekaloor@okaxis",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "LFSTP1234P", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.4,
+    "reviewCount": 248,
+    "stats": {
+      "totalProducts": 320,
+      "totalOrders": 1280,
+      "totalReturns": 82
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87829",
+    "shopName": "Levis Store Edapally",
+    "ownerName": "Joseph Abraham",
+    "email": "levis.edapally@gmail.com",
+    "phoneNumber": "+919845234567",
+    "isOnline": true,
+    "shopDescription": "Authentic denim jeans, jackets and casual clothing.",
+    "logo": {
+      "public_id": "merchant_logos/levis_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Sole Proprietor",
+    "category": ["Jeans", "T-Shirts", "Shirts", "Jackets"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66608",
+    "zoneName": "Edapally",
+    "isZoneLive": true,
+    "address": {
+      "street": "Palarivattom - Edapally Road",
+      "landmark": "Near Edapally Metro Station",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682024",
+      "latitude": 10.0235,
+      "longitude": 76.3092,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3092, 10.0235]
+      }
+    },
+    "documents": {
+      "gstNumber": "32LEVIS1234F1Z2"
+    },
+    "earnings": {
+      "pendingBalance": 13900,
+      "paidBalance": 204000
+    },
+    "bankDetails": {
+      "accountHolderName": "Joseph Abraham",
+      "accountNumber": "101112131415",
+      "ifscCode": "SIBL0000102",
+      "bankName": "South Indian Bank",
+      "upiId": "levisedapally@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "LEVIP1234Q", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.5,
+    "reviewCount": 182,
+    "stats": {
+      "totalProducts": 180,
+      "totalOrders": 920,
+      "totalReturns": 58
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87830",
+    "shopName": "Jockey Store Kadavanthra",
+    "ownerName": "Rahul K S",
+    "email": "jockey.kadavanthra@gmail.com",
+    "phoneNumber": "+919446234567",
+    "isOnline": true,
+    "shopDescription": "Premium innerwear, activewear, and leisure clothing.",
+    "logo": {
+      "public_id": "merchant_logos/jockey_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Partnership",
+    "category": ["Innerwear", "Athleisure", "T-Shirts", "Trackpants"],
+    "genderCategory": ["Men", "Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66609",
+    "zoneName": "Kadavanthra",
+    "isZoneLive": true,
+    "address": {
+      "street": "KP Vallon Road",
+      "landmark": "Near Kadavanthra Post Office",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682020",
+      "latitude": 9.9628,
+      "longitude": 76.2995,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2995, 9.9628]
+      }
+    },
+    "documents": {
+      "gstNumber": "32JOCKY1234F1Z1"
+    },
+    "earnings": {
+      "pendingBalance": 6200,
+      "paidBalance": 98000
+    },
+    "bankDetails": {
+      "accountHolderName": "Rahul K S",
+      "accountNumber": "121314151617",
+      "ifscCode": "CNRB0000082",
+      "bankName": "Canara Bank",
+      "upiId": "jockeykadavanthra@okcanara",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "JOCKP1234R", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 12,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:00",
+      "close": "21:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.5,
+    "reviewCount": 160,
+    "stats": {
+      "totalProducts": 240,
+      "totalOrders": 810,
+      "totalReturns": 20
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87831",
+    "shopName": "Peter England Kaloor",
+    "ownerName": "Bijoy Kurian",
+    "email": "peterengland.kaloor@gmail.com",
+    "phoneNumber": "+919746234567",
+    "isOnline": true,
+    "shopDescription": "Classic mens wear, formal shirts and suits.",
+    "logo": {
+      "public_id": "merchant_logos/peterengland_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Sole Proprietor",
+    "category": ["Shirts", "Trousers", "Suits", "Blazers"],
+    "genderCategory": ["Men", "Kids"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kaloor Cross Road",
+      "landmark": "Near Kaloor Metro Station",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682017",
+      "latitude": 10.0090,
+      "longitude": 76.2895,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2895, 10.0090]
+      }
+    },
+    "documents": {
+      "gstNumber": "32PTENG1234F1Z3"
+    },
+    "earnings": {
+      "pendingBalance": 11500,
+      "paidBalance": 182000
+    },
+    "bankDetails": {
+      "accountHolderName": "Bijoy Kurian",
+      "accountNumber": "131415161718",
+      "ifscCode": "SIBL0000010",
+      "bankName": "South Indian Bank",
+      "upiId": "peterenglandkaloor@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "PTENP1234S", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    },
+    "rating": 4.3,
+    "reviewCount": 115,
+    "stats": {
+      "totalProducts": 140,
+      "totalOrders": 480,
+      "totalReturns": 32
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87832",
+    "shopName": "Madame Edapally",
+    "ownerName": "Riya Rose",
+    "email": "madame.edapally@gmail.com",
+    "phoneNumber": "+919562234567",
+    "isOnline": true,
+    "shopDescription": "Trendy western wear and winter wear for women.",
+    "logo": {
+      "public_id": "merchant_logos/madame_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Individual",
+    "category": ["Tops", "Dresses", "Coats", "Jeans"],
+    "genderCategory": ["Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66608",
+    "zoneName": "Edapally",
+    "isZoneLive": true,
+    "address": {
+      "street": "Lulu Mall, NH 66",
+      "landmark": "First Floor, Lulu Mall",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682024",
+      "latitude": 10.0248,
+      "longitude": 76.3108,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3108, 10.0248]
+      }
+    },
+    "documents": {
+      "gstNumber": "32MADAM1234F1Z8"
+    },
+    "earnings": {
+      "pendingBalance": 9100,
+      "paidBalance": 134000
+    },
+    "bankDetails": {
+      "accountHolderName": "Riya Rose",
+      "accountNumber": "141516171819",
+      "ifscCode": "FDRL0001021",
+      "bankName": "Federal Bank",
+      "upiId": "madamekochi@okfederal",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "MADAP1234T", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "10:00",
+      "close": "22:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.4,
+    "reviewCount": 130,
+    "stats": {
+      "totalProducts": 110,
+      "totalOrders": 520,
+      "totalReturns": 38
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87833",
+    "shopName": "Allen Solly Kadavanthra",
+    "ownerName": "Tinu Mathew",
+    "email": "allensolly.kadavanthra@gmail.com",
+    "phoneNumber": "+919656234567",
+    "isOnline": true,
+    "shopDescription": "Fashion-forward formal and casual styles.",
+    "logo": {
+      "public_id": "merchant_logos/allensolly_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Sole Proprietor",
+    "category": ["Shirts", "T-Shirts", "Skirts", "Trousers"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66609",
+    "zoneName": "Kadavanthra",
+    "isZoneLive": true,
+    "address": {
+      "street": "Panampilly Nagar Avenue",
+      "landmark": "Near Passport Office",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682036",
+      "latitude": 9.9662,
+      "longitude": 76.2941,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2941, 9.9662]
+      }
+    },
+    "documents": {
+      "gstNumber": "32ALSOL1234F1Z7"
+    },
+    "earnings": {
+      "pendingBalance": 17800,
+      "paidBalance": 218000
+    },
+    "bankDetails": {
+      "accountHolderName": "Tinu Mathew",
+      "accountNumber": "151617181920",
+      "ifscCode": "SIBL0000042",
+      "bankName": "South Indian Bank",
+      "upiId": "allensollykdv@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "ALSOP1234U", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    },
+    "rating": 4.5,
+    "reviewCount": 145,
+    "stats": {
+      "totalProducts": 160,
+      "totalOrders": 780,
+      "totalReturns": 42
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87834",
+    "shopName": "Adidas Store Kaloor",
+    "ownerName": "Deepak Raj",
+    "email": "adidas.kaloor@gmail.com",
+    "phoneNumber": "+919495234567",
+    "isOnline": true,
+    "shopDescription": "Authentic athletic wear, shoes and football jerseys.",
+    "logo": {
+      "public_id": "merchant_logos/adidas_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Activewear", "Tracksuits", "Shoes", "T-Shirts"],
+    "genderCategory": ["Men", "Women"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Jawaharlal Nehru Stadium Link Road",
+      "landmark": "Near Kaloor Stadium Metro Station",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682017",
+      "latitude": 10.0102,
+      "longitude": 76.3015,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3015, 10.0102]
+      }
+    },
+    "documents": {
+      "gstNumber": "32ADIDA1234F1Z6"
+    },
+    "earnings": {
+      "pendingBalance": 21800,
+      "paidBalance": 310000
+    },
+    "bankDetails": {
+      "accountHolderName": "Deepak Raj",
+      "accountNumber": "161718192021",
+      "ifscCode": "SBIN0010123",
+      "bankName": "State Bank of India",
+      "upiId": "adidaskaloor@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "ADIDP1234V", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.6,
+    "reviewCount": 218,
+    "stats": {
+      "totalProducts": 180,
+      "totalOrders": 1120,
+      "totalReturns": 64
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87835",
+    "shopName": "W for Woman Edapally",
+    "ownerName": "Anjana Menon",
+    "email": "wforwoman.edapally@gmail.com",
+    "phoneNumber": "+919744234567",
+    "isOnline": true,
+    "shopDescription": "Modern Indian wear and fusion wear for women.",
+    "logo": {
+      "public_id": "merchant_logos/w_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Partnership",
+    "category": ["Kurtas", "Palazzos", "Dupattas", "Ethnic Sets"],
+    "genderCategory": ["Women", "Kids"],
+    "zoneId": "693a802547a90f3057e66608",
+    "zoneName": "Edapally",
+    "isZoneLive": true,
+    "address": {
+      "street": "Lulu Mall, NH 66",
+      "landmark": "Ground Floor, Lulu Mall",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682024",
+      "latitude": 10.0245,
+      "longitude": 76.3105,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.3105, 10.0245]
+      }
+    },
+    "documents": {
+      "gstNumber": "32WFWOM1234F1Z9"
+    },
+    "earnings": {
+      "pendingBalance": 8700,
+      "paidBalance": 128000
+    },
+    "bankDetails": {
+      "accountHolderName": "Anjana Menon",
+      "accountNumber": "171819202122",
+      "ifscCode": "FDRL0001002",
+      "bankName": "Federal Bank",
+      "upiId": "wforwomanedapally@okfederal",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "WFWOP1234W", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "10:00",
+      "close": "22:00",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.4,
+    "reviewCount": 140,
+    "stats": {
+      "totalProducts": 120,
+      "totalOrders": 680,
+      "totalReturns": 30
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87836",
+    "shopName": "Louis Philippe Kadavanthra",
+    "ownerName": "Biju Joseph",
+    "email": "louisphilippe.kadavanthra@gmail.com",
+    "phoneNumber": "+919846234567",
+    "isOnline": true,
+    "shopDescription": "Luxury formal shirts, trousers, suits and accessories.",
+    "logo": {
+      "public_id": "merchant_logos/louisphilippe_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Company",
+    "category": ["Suits", "Shirts", "Chinos", "Trousers"],
+    "genderCategory": ["Men", "Kids"],
+    "zoneId": "693a802547a90f3057e66609",
+    "zoneName": "Kadavanthra",
+    "isZoneLive": true,
+    "address": {
+      "street": "Panampilly Nagar Avenue",
+      "landmark": "Opposite Federal Bank Panampilly Nagar",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682036",
+      "latitude": 9.9658,
+      "longitude": 76.2935,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2935, 9.9658]
+      }
+    },
+    "documents": {
+      "gstNumber": "32LSPHL1234F1Z0"
+    },
+    "earnings": {
+      "pendingBalance": 24500,
+      "paidBalance": 389000
+    },
+    "bankDetails": {
+      "accountHolderName": "Biju Joseph",
+      "accountNumber": "181920212223",
+      "ifscCode": "SIBL0000036",
+      "bankName": "South Indian Bank",
+      "upiId": "louisphilippekdv@oksbi",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "LSPHP1234X", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    },
+    "rating": 4.7,
+    "reviewCount": 198,
+    "stats": {
+      "totalProducts": 190,
+      "totalOrders": 1040,
+      "totalReturns": 48
+    }
+  },
+  {
+    "_id": "69af1971a183698f66d87837",
+    "shopName": "Manyavar Kaloor",
+    "ownerName": "Karan Sharma",
+    "email": "manyavar.kaloor@gmail.com",
+    "phoneNumber": "+919567234567",
+    "isOnline": true,
+    "shopDescription": "Traditional Indian wedding wear and sherwanis.",
+    "logo": {
+      "public_id": "merchant_logos/manyavar_logo",
+      "url": "https://res.cloudinary.com/dpmliygpg/image/upload/v1773083218/merchant_logos/g7xnzhmoxqtdgjxhtduh.jpg"
+    },
+    "businessType": "Partnership",
+    "category": ["Sherwanis", "Kurtas", "Indo Western", "Jackets"],
+    "genderCategory": ["Men", "Kids"],
+    "zoneId": "693a802547a90f3057e66607",
+    "zoneName": "Kaloor",
+    "isZoneLive": true,
+    "address": {
+      "street": "Kaloor - Kadavanthara Road",
+      "landmark": "Near Kaloor Junction",
+      "city": "Kochi",
+      "state": "Kerala",
+      "postalCode": "682017",
+      "latitude": 10.0055,
+      "longitude": 76.2905,
+      "location": {
+        "type": "Point",
+        "coordinates": [76.2905, 10.0055]
+      }
+    },
+    "documents": {
+      "gstNumber": "32MNYVR1234F1Z5"
+    },
+    "earnings": {
+      "pendingBalance": 31200,
+      "paidBalance": 412000
+    },
+    "bankDetails": {
+      "accountHolderName": "Karan Sharma",
+      "accountNumber": "192021222324",
+      "ifscCode": "AXIS0000054",
+      "bankName": "Axis Bank",
+      "upiId": "manyavarkaloor@okaxis",
+      "isBankVerified": true
+    },
+    "kyc": {
+      "pan": { "number": "MNYVP1234Y", "verified": true },
+      "gst": { "verified": true },
+      "isKycVerified": true
+    },
+    "enableCourierDelivery": true,
+    "shipsWithinHours": 24,
+    "acceptsReturns": true,
+    "isVerified": true,
+    "isActive": true,
+    "status": "active",
+    "isRegistrationFeePaid": true,
+    "operatingHours": {
+      "open": "09:30",
+      "close": "21:30",
+      "daysOpen": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    },
+    "rating": 4.6,
+    "reviewCount": 184,
+    "stats": {
+      "totalProducts": 140,
+      "totalOrders": 810,
+      "totalReturns": 32
+    }
+  }
+]

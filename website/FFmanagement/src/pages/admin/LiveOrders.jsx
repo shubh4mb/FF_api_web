@@ -33,7 +33,10 @@ import {
   ShieldCheck,
   CreditCard,
   KeyRound,
-  Store as StoreIcon
+  Store as StoreIcon,
+  ChevronUp,
+  ChevronDown,
+  ChevronsUpDown
 } from 'lucide-react';
 
 const ORDER_STATUS_CONFIG = {
@@ -114,6 +117,62 @@ const formatTimeAgo = (dateStr) => {
   return date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
+const getOrderDisplayData = (order) => {
+  const orderIdStr = String(order._id);
+  const shortId = orderIdStr.slice(-5).toUpperCase();
+  const statusConfig = ORDER_STATUS_CONFIG[order.orderStatus] || {
+    label: order.orderStatus || 'Unknown',
+    badgeBg: 'bg-slate-100 text-slate-700 border-slate-200',
+    dotBg: 'bg-slate-400',
+  };
+
+  const isWhOrder = Boolean(
+    order.isWarehouseOrder ||
+    order.fulfillmentSource === 'warehouse' ||
+    order.warehouseId
+  );
+  const brandList =
+    Array.isArray(order.involvedMerchantIds) && order.involvedMerchantIds.length > 1
+      ? order.involvedMerchantIds.map((m) => m?.shopName).filter(Boolean).join(', ')
+      : null;
+  const merchantName =
+    brandList ||
+    order.merchantId?.shopName ||
+    order.merchantDetails?.name ||
+    order.warehouseId?.name ||
+    'Merchant Partner';
+  const warehouseHubName = order.warehouseDetails?.name || order.warehouseId?.name || null;
+
+  const customerName = order.userId?.name || order.deliveryLocation?.name || 'Customer';
+  const customerPhone = order.userId?.phoneNumber || order.deliveryLocation?.phone || '';
+  const deliveryAddress =
+    order.deliveryLocation?.addressLine1 ||
+    order.deliveryLocation?.street ||
+    order.deliveryLocation?.city ||
+    'Customer Delivery Address';
+
+  const items = order.items || [];
+  const itemsCount = items.reduce((acc, it) => acc + (it.quantity || 1), 0);
+  const totalAmount = order.finalBilling?.totalPayable ?? order.totalAmount ?? 0;
+  const riderName = order.deliveryRiderDetails?.name || order.deliveryRiderId?.name || '';
+
+  return {
+    orderIdStr,
+    shortId,
+    statusConfig,
+    isWhOrder,
+    merchantName,
+    warehouseHubName,
+    customerName,
+    customerPhone,
+    deliveryAddress,
+    items,
+    itemsCount,
+    totalAmount,
+    riderName,
+  };
+};
+
 const LiveOrders = () => {
   const [orders, setOrders] = useState([]);
   const [merchants, setMerchants] = useState([]);
@@ -133,6 +192,28 @@ const LiveOrders = () => {
   const [copiedId, setCopiedId] = useState(null);
   const [highlightedOrderIds, setHighlightedOrderIds] = useState(new Set());
   const [lastRefreshedAt, setLastRefreshedAt] = useState(new Date());
+  const [sortConfig, setSortConfig] = useState(null); // { key: 'createdAt' | 'merchantName' | 'totalAmount' | 'orderStatus', direction: 'asc' | 'desc' }
+
+  const handleSort = (key) => {
+    setSortConfig((prev) => {
+      if (prev?.key === key) {
+        if (prev.direction === 'asc') return { key, direction: 'desc' };
+        if (prev.direction === 'desc') return null;
+      }
+      return { key, direction: 'asc' };
+    });
+  };
+
+  const renderSortIcon = (key) => {
+    if (sortConfig?.key === key) {
+      return sortConfig.direction === 'asc' ? (
+        <ChevronUp className="w-3.5 h-3.5 text-sky-600" />
+      ) : (
+        <ChevronDown className="w-3.5 h-3.5 text-sky-600" />
+      );
+    }
+    return <ChevronsUpDown className="w-3.5 h-3.5 text-slate-300" />;
+  };
 
   // Copy order ID helper
   const handleCopyId = (e, orderId) => {
@@ -361,8 +442,34 @@ const LiveOrders = () => {
     });
   }, [orders, selectedMerchantId, selectedStatus, searchQuery]);
 
+  const sortedOrders = useMemo(() => {
+    if (!sortConfig) return filteredOrders;
+    const { key, direction } = sortConfig;
+    const mult = direction === 'asc' ? 1 : -1;
+
+    return [...filteredOrders].sort((a, b) => {
+      if (key === 'createdAt') {
+        return (new Date(a.createdAt || 0) - new Date(b.createdAt || 0)) * mult;
+      }
+      if (key === 'totalAmount') {
+        const aAmt = a.finalBilling?.totalPayable ?? a.totalAmount ?? 0;
+        const bAmt = b.finalBilling?.totalPayable ?? b.totalAmount ?? 0;
+        return (aAmt - bAmt) * mult;
+      }
+      if (key === 'merchantName') {
+        const aName = getOrderDisplayData(a).merchantName.toLowerCase();
+        const bName = getOrderDisplayData(b).merchantName.toLowerCase();
+        return aName.localeCompare(bName) * mult;
+      }
+      if (key === 'orderStatus') {
+        return (a.orderStatus || '').localeCompare(b.orderStatus || '') * mult;
+      }
+      return 0;
+    });
+  }, [filteredOrders, sortConfig]);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 w-full">
       {/* ── HEADER & LIVE RADAR STATUS ── */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900 text-white p-6 rounded-2xl shadow-md border border-slate-800">
         <div className="flex items-center gap-4">
@@ -548,7 +655,7 @@ const LiveOrders = () => {
       </div>
 
       {/* ── 4 MERCHANTS QUICK SWITCHER SELECTOR ── */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 min-w-0 overflow-hidden">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <Store className="w-4 h-4 text-sky-600" />
@@ -636,7 +743,7 @@ const LiveOrders = () => {
       </div>
 
       {/* ── SEARCH & STATUS FILTERS ── */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4 min-w-0 overflow-hidden">
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
           {/* Search Box */}
           <div className="relative flex-1">
@@ -732,85 +839,105 @@ const LiveOrders = () => {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4">
-          {filteredOrders.map((order) => {
-            const orderIdStr = String(order._id);
-            const isHighlighted = highlightedOrderIds.has(orderIdStr);
-            const shortId = orderIdStr.slice(-5).toUpperCase();
-            const statusConfig = ORDER_STATUS_CONFIG[order.orderStatus] || {
-              label: order.orderStatus || 'Unknown',
-              badgeBg: 'bg-slate-100 text-slate-700 border-slate-200',
-              dotBg: 'bg-slate-400',
-            };
-
-            const isWhOrder = Boolean(
-              order.isWarehouseOrder ||
-              order.fulfillmentSource === 'warehouse' ||
-              order.warehouseId
-            );
-            const brandList = Array.isArray(order.involvedMerchantIds) && order.involvedMerchantIds.length > 1
-              ? order.involvedMerchantIds.map(m => m?.shopName).filter(Boolean).join(', ')
-              : null;
-            const merchantName =
-              brandList ||
-              order.merchantId?.shopName ||
-              order.merchantDetails?.name ||
-              order.warehouseId?.name ||
-              'Merchant Partner';
-            const warehouseHubName =
-              order.warehouseDetails?.name ||
-              order.warehouseId?.name ||
-              null;
-
-            const customerName = order.userId?.name || order.deliveryLocation?.name || 'Customer';
-            const customerPhone = order.userId?.phoneNumber || order.deliveryLocation?.phone || '';
-            const deliveryAddress =
-              order.deliveryLocation?.addressLine1 ||
-              order.deliveryLocation?.street ||
-              order.deliveryLocation?.city ||
-              'Customer Delivery Address';
-
-            const itemsCount = (order.items || []).reduce((acc, it) => acc + (it.quantity || 1), 0);
-            const totalAmount = order.finalBilling?.totalPayable ?? order.totalAmount ?? 0;
-
-            return (
-              <div
-                key={order._id}
-                onClick={() => setSelectedOrder(order)}
-                className={`bg-white border rounded-2xl p-5 shadow-sm hover:shadow-md transition-all cursor-pointer relative ${
-                  isHighlighted
-                    ? 'border-amber-400 ring-4 ring-amber-400/20 bg-gradient-to-r from-amber-50/40 via-white to-white'
-                    : 'border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                {/* Highlight banner for new orders */}
-                {isHighlighted && (
-                  <div className="absolute -top-3 right-6 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-[10px] font-black tracking-wider uppercase px-3 py-0.5 rounded-full shadow-md flex items-center gap-1 animate-bounce">
-                    <Sparkles size={12} />
-                    JUST PLACED!
-                  </div>
-                )}
-
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-                  {/* Top-left: Merchant Name + Order ID */}
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 flex items-center justify-center shrink-0 font-bold">
-                      <StoreIcon size={20} className="text-sky-600" />
+        <>
+          {/* Desktop Table View */}
+          <div className="hidden lg:block bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden min-w-0">
+            <table className="w-full table-fixed text-left border-collapse">
+              <thead className="bg-slate-50/90 border-b border-slate-200">
+                <tr>
+                  <th
+                    onClick={() => handleSort('createdAt')}
+                    className="w-[12%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider cursor-pointer select-none hover:text-slate-700"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span className="truncate">Order</span>
+                      {renderSortIcon('createdAt')}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {/* Merchant store pill */}
-                        <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-sky-50 text-sky-800 border border-sky-200 flex items-center gap-1.5">
-                          <StoreIcon size={12} className="text-sky-600" />
-                          {merchantName}
-                        </span>
+                  </th>
+                  <th
+                    onClick={() => handleSort('merchantName')}
+                    className="w-[14%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider cursor-pointer select-none hover:text-slate-700"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span className="truncate">Store</span>
+                      {renderSortIcon('merchantName')}
+                    </div>
+                  </th>
+                  <th className="w-[19%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    Customer
+                  </th>
+                  <th className="w-[18%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    Items
+                  </th>
+                  <th className="w-[12%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    Rider / OTP
+                  </th>
+                  <th
+                    onClick={() => handleSort('totalAmount')}
+                    className="w-[8%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider cursor-pointer select-none hover:text-slate-700 text-right"
+                  >
+                    <div className="flex items-center justify-end gap-1">
+                      <span className="truncate">Amount</span>
+                      {renderSortIcon('totalAmount')}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => handleSort('orderStatus')}
+                    className="w-[12%] px-3 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider cursor-pointer select-none hover:text-slate-700"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span className="truncate">Status</span>
+                      {renderSortIcon('orderStatus')}
+                    </div>
+                  </th>
+                  <th className="w-[5%] px-2 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider text-center">
+                    <span className="sr-only">Action</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sortedOrders.map((order) => {
+                  const {
+                    orderIdStr,
+                    shortId,
+                    statusConfig,
+                    isWhOrder,
+                    merchantName,
+                    warehouseHubName,
+                    customerName,
+                    customerPhone,
+                    deliveryAddress,
+                    items,
+                    itemsCount,
+                    totalAmount,
+                    riderName,
+                  } = getOrderDisplayData(order);
+                  const isHighlighted = highlightedOrderIds.has(orderIdStr);
+                  const firstItem = items[0];
+                  const itemsSummaryTitle = items
+                    .map((it) => `${it.name} (${it.size || 'Free'} × ${it.quantity || 1})`)
+                    .join(', ');
 
-                        {/* Order ID chip */}
-                        <span className="text-xs font-bold text-slate-600 flex items-center gap-1">
-                          #{shortId}
+                  return (
+                    <tr
+                      key={order._id}
+                      onClick={() => setSelectedOrder(order)}
+                      className={`cursor-pointer transition-colors ${
+                        isHighlighted
+                          ? 'bg-amber-50/80 hover:bg-amber-50 ring-1 ring-inset ring-amber-300'
+                          : 'hover:bg-sky-50/40'
+                      }`}
+                    >
+                      {/* Order & Time */}
+                      <td className="px-3 py-3 align-top">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="font-mono text-xs font-extrabold text-slate-800 truncate">
+                            #{shortId}
+                          </span>
                           <button
+                            type="button"
                             onClick={(e) => handleCopyId(e, order._id)}
-                            className="text-slate-400 hover:text-slate-700 p-0.5 rounded"
+                            className="text-slate-400 hover:text-slate-700 p-0.5 rounded transition-colors shrink-0"
                             title="Copy full Order ID"
                           >
                             {copiedId === order._id ? (
@@ -819,154 +946,280 @@ const LiveOrders = () => {
                               <Copy size={12} />
                             )}
                           </button>
-                        </span>
+                          {isHighlighted && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black uppercase tracking-wide animate-pulse shrink-0">
+                              <Sparkles size={9} />
+                              New
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-1 truncate">
+                          <Clock size={10} className="shrink-0" />
+                          <span className="truncate">{formatTimeAgo(order.createdAt)}</span>
+                        </div>
+                      </td>
 
-                        {/* Warehouse fulfillment tag (commercial brand + fulfillment hub) */}
+                      {/* Store / Merchant */}
+                      <td className="px-3 py-3 align-top">
+                        <div
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200 max-w-full"
+                          title={merchantName}
+                        >
+                          <StoreIcon size={11} className="text-sky-600 shrink-0" />
+                          <span className="truncate">{merchantName}</span>
+                        </div>
                         {isWhOrder && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200">
-                            {warehouseHubName ? `Fulfilled by ${warehouseHubName}` : 'Warehouse Fulfilled'}
+                          <div className="mt-1">
+                            <span
+                              className="inline-block max-w-full truncate text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200"
+                              title={warehouseHubName ? `Fulfilled by ${warehouseHubName}` : 'Warehouse Fulfilled'}
+                            >
+                              {warehouseHubName ? `WH: ${warehouseHubName}` : 'Warehouse'}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Customer & Address */}
+                      <td className="px-3 py-3 align-top">
+                        <div className="text-xs font-bold text-slate-800 flex items-center gap-1 min-w-0">
+                          <User size={11} className="text-slate-400 shrink-0" />
+                          <span className="truncate">{customerName}</span>
+                        </div>
+                        {customerPhone && (
+                          <a
+                            href={`tel:${customerPhone}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-[11px] text-sky-600 hover:underline flex items-center gap-1 font-semibold mt-0.5 max-w-full"
+                          >
+                            <Phone size={10} className="shrink-0" />
+                            <span className="truncate">{customerPhone}</span>
+                          </a>
+                        )}
+                        <div
+                          className="text-[11px] text-slate-500 flex items-center gap-1 mt-1 min-w-0"
+                          title={deliveryAddress}
+                        >
+                          <MapPin size={10} className="text-slate-400 shrink-0" />
+                          <span className="truncate">{deliveryAddress}</span>
+                        </div>
+                      </td>
+
+                      {/* Items */}
+                      <td className="px-3 py-3 align-top" title={itemsSummaryTitle}>
+                        {items.length > 0 ? (
+                          <div className="flex items-center gap-2 min-w-0">
+                            {firstItem?.image ? (
+                              <img
+                                src={firstItem.image}
+                                alt={firstItem.name}
+                                className="w-7 h-7 rounded-md object-cover border border-slate-200 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-7 h-7 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center text-xs shrink-0">
+                                👕
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-slate-800 truncate">
+                                {firstItem?.name || 'Item'}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {itemsCount} item{itemsCount !== 1 ? 's' : ''}
+                                {items.length > 1 ? ` (+${items.length - 1})` : firstItem?.size ? ` • ${firstItem.size}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">0 items</span>
+                        )}
+                      </td>
+
+                      {/* Rider / OTP */}
+                      <td className="px-3 py-3 align-top">
+                        <div className="flex flex-col gap-1 items-start max-w-full">
+                          {riderName ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-semibold max-w-full"
+                              title={riderName}
+                            >
+                              <Truck size={11} className="shrink-0" />
+                              <span className="truncate">{riderName}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-medium">
+                              Unassigned
+                            </span>
+                          )}
+                          {order.otp && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold font-mono">
+                              <KeyRound size={10} className="shrink-0" />
+                              {order.otp}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Amount */}
+                      <td className="px-3 py-3 align-top text-right">
+                        <div className="text-sm font-black text-slate-900 truncate">₹{totalAmount}</div>
+                        <div className="text-[10px] text-slate-500 uppercase font-semibold mt-0.5 truncate">
+                          {order.paymentStatus || 'Paid'}
+                        </div>
+                      </td>
+
+                      {/* Status */}
+                      <td className="px-3 py-3 align-top">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full border text-[10px] font-bold max-w-full ${statusConfig.badgeBg}`}
+                          title={statusConfig.label}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusConfig.dotBg}`} />
+                          <span className="truncate">{statusConfig.label}</span>
+                        </span>
+                      </td>
+
+                      {/* Action */}
+                      <td className="px-2 py-3 align-top text-center">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedOrder(order);
+                          }}
+                          className="p-1.5 rounded-lg text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200/80 transition-colors"
+                          title="View Details"
+                          aria-label="View order details"
+                        >
+                          <Eye size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile & Tablet Compact Card View (< lg) */}
+          <div className="lg:hidden space-y-3">
+            {sortedOrders.map((order) => {
+              const {
+                orderIdStr,
+                shortId,
+                statusConfig,
+                isWhOrder,
+                merchantName,
+                warehouseHubName,
+                customerName,
+                customerPhone,
+                deliveryAddress,
+                itemsCount,
+                totalAmount,
+                riderName,
+              } = getOrderDisplayData(order);
+              const isHighlighted = highlightedOrderIds.has(orderIdStr);
+
+              return (
+                <div
+                  key={order._id}
+                  onClick={() => setSelectedOrder(order)}
+                  className={`bg-white border rounded-xl p-4 shadow-sm space-y-3 cursor-pointer ${
+                    isHighlighted
+                      ? 'border-amber-400 ring-2 ring-amber-400/30 bg-amber-50/40'
+                      : 'border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-xs font-black text-slate-900">#{shortId}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopyId(e, order._id)}
+                          className="text-slate-400 hover:text-slate-700 p-0.5"
+                          title="Copy full Order ID"
+                        >
+                          {copiedId === order._id ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                        </button>
+                        {isHighlighted && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black uppercase">
+                            <Sparkles size={10} /> New
                           </span>
                         )}
                       </div>
-
-                      <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
-                        <Clock size={12} />
-                        <span>{formatTimeAgo(order.createdAt)}</span>
-                        <span>•</span>
-                        <span>{new Date(order.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {formatTimeAgo(order.createdAt)} •{' '}
+                        {order.createdAt
+                          ? new Date(order.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+                          : '—'}
                       </div>
                     </div>
-                  </div>
 
-                  {/* Top-right: Status Badge & Amount */}
-                  <div className="flex items-center gap-3 self-start lg:self-auto">
-                    {/* Status badge */}
-                    <div
-                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${statusConfig.badgeBg}`}
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold shrink-0 ${statusConfig.badgeBg}`}
                     >
-                      <span className={`w-2 h-2 rounded-full ${statusConfig.dotBg}`}></span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusConfig.dotBg}`} />
                       <span>{statusConfig.label}</span>
-                    </div>
-
-                    {/* Total Amount */}
-                    <div className="text-right">
-                      <div className="text-base font-black text-slate-900">₹{totalAmount}</div>
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">
-                        {order.paymentStatus || 'Payment Done'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Body Details: Customer, Address, Items */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 text-xs">
-                  {/* Column 1: Customer details */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Customer</span>
-                    <div className="font-bold text-slate-800 flex items-center gap-1.5 truncate">
-                      <User size={13} className="text-slate-400 shrink-0" />
-                      <span>{customerName}</span>
-                    </div>
-                    {customerPhone && (
-                      <a
-                        href={`tel:${customerPhone}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="text-sky-600 hover:underline flex items-center gap-1.5 font-semibold"
-                      >
-                        <Phone size={13} className="shrink-0" />
-                        <span>{customerPhone}</span>
-                      </a>
-                    )}
-                  </div>
-
-                  {/* Column 2: Delivery Destination */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Delivery Address</span>
-                    <div className="text-slate-700 flex items-start gap-1.5 line-clamp-2">
-                      <MapPin size={13} className="text-slate-400 shrink-0 mt-0.5" />
-                      <span>{deliveryAddress}</span>
-                    </div>
-                  </div>
-
-                  {/* Column 3: Rider & Items Summary */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Fulfillment ({itemsCount} items)
                     </span>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {order.deliveryRiderDetails?.name || order.deliveryRiderId?.name ? (
-                        <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 font-semibold flex items-center gap-1">
-                          <Truck size={12} />
-                          Rider: {order.deliveryRiderDetails?.name || order.deliveryRiderId?.name}
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium">
-                          Rider not assigned yet
-                        </span>
-                      )}
+                  </div>
 
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 font-bold truncate max-w-[65%]">
+                      <StoreIcon size={11} className="shrink-0" />
+                      <span className="truncate">{merchantName}</span>
+                    </span>
+                    <span className="text-sm font-black text-slate-900 shrink-0">₹{totalAmount}</span>
+                  </div>
+
+                  {isWhOrder && (
+                    <div>
+                      <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200">
+                        {warehouseHubName ? `WH: ${warehouseHubName}` : 'Warehouse'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="text-xs text-slate-600 space-y-1 pt-2 border-t border-slate-100">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 truncate">{customerName}</span>
+                      {customerPhone && (
+                        <a
+                          href={`tel:${customerPhone}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-sky-600 font-semibold shrink-0"
+                        >
+                          {customerPhone}
+                        </a>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">{deliveryAddress}</div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-semibold text-slate-700">
+                        {itemsCount} item{itemsCount !== 1 ? 's' : ''}
+                      </span>
+                      <span className="text-slate-300">•</span>
+                      <span className={riderName ? 'text-sky-700 font-semibold' : 'text-slate-500'}>
+                        {riderName || 'Unassigned'}
+                      </span>
                       {order.otp && (
-                        <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 font-bold flex items-center gap-1">
-                          <KeyRound size={11} /> OTP: {order.otp}
+                        <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 font-mono font-bold">
+                          OTP: {order.otp}
                         </span>
                       )}
                     </div>
+                    <span className="text-sky-600 font-bold inline-flex items-center gap-0.5 shrink-0">
+                      View <ChevronRight size={13} />
+                    </span>
                   </div>
                 </div>
-
-                {/* Items preview strip */}
-                {order.items && order.items.length > 0 && (
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar max-w-full">
-                      {order.items.slice(0, 4).map((it, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-xl shrink-0"
-                        >
-                          {it.image ? (
-                            <img
-                              src={it.image}
-                              alt={it.name}
-                              className="w-6 h-6 rounded-md object-cover border border-slate-200"
-                            />
-                          ) : (
-                            <div className="w-6 h-6 rounded-md bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500">
-                              👕
-                            </div>
-                          )}
-                          <div className="text-[11px] leading-tight">
-                            <span className="font-semibold text-slate-800 truncate max-w-[120px] block">
-                              {it.name}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              Size: {it.size || 'Free'} • Qty: {it.quantity || 1}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                      {order.items.length > 4 && (
-                        <span className="text-[11px] font-bold text-slate-500 px-2">
-                          +{order.items.length - 4} more
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedOrder(order);
-                      }}
-                      className="text-xs font-bold text-sky-600 hover:text-sky-700 flex items-center gap-1 ml-auto"
-                    >
-                      <span>View Details</span>
-                      <ChevronRight size={14} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {/* ── ORDER DETAIL SLIDE-OVER MODAL ── */}

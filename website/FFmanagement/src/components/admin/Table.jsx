@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Search, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, MoreVertical, Columns3, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { Search, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, MoreVertical, Columns3, X, ChevronLeft, ChevronRight, Check } from "lucide-react";
 
 /**
  * ReusableAdminTable — Enhanced admin data table with optional features.
@@ -140,7 +140,7 @@ export default function ReusableAdminTable({
                 </button>
 
                 {filterMenuOpen && (
-                  <div className="absolute left-0 top-full mt-2 bg-white rounded-xl shadow-xl border border-slate-200 p-4 z-50 min-w-[240px] max-w-[calc(100vw-2rem)] space-y-3">
+                  <div className="absolute left-0 top-full mt-2 bg-white rounded-xl shadow-xl border border-slate-200 p-4 z-50 min-w-[270px] sm:min-w-[290px] max-w-[calc(100vw-2rem)] space-y-3">
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Filters</span>
                       {activeFilterCount > 0 && (
@@ -155,16 +155,25 @@ export default function ReusableAdminTable({
                     {filters.defs.map((fd) => (
                       <div key={fd.key}>
                         <label className="block text-xs font-semibold text-slate-600 mb-1.5">{fd.label}</label>
-                        <select
-                          value={filters.active[fd.key] ?? ''}
-                          onChange={(e) => filters.onChange(fd.key, e.target.value || null)}
-                          className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
-                        >
-                          <option value="">All</option>
-                          {fd.options.map((opt) => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                          ))}
-                        </select>
+                        {fd.searchable ? (
+                          <SearchableFilterSelect
+                            options={fd.options}
+                            value={filters.active[fd.key] ?? ''}
+                            onChange={(val) => filters.onChange(fd.key, val)}
+                            searchPlaceholder={fd.searchPlaceholder}
+                          />
+                        ) : (
+                          <select
+                            value={filters.active[fd.key] ?? ''}
+                            onChange={(e) => filters.onChange(fd.key, e.target.value || null)}
+                            className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                          >
+                            <option value="">All</option>
+                            {fd.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </select>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -500,4 +509,203 @@ function generatePageNumbers(current, total) {
 
   pages.push(total);
   return pages;
+}
+
+/**
+ * Searchable dropdown control used by filter definitions with `searchable: true`.
+ */
+function SearchableFilterSelect({
+  options = [],
+  value = '',
+  onChange,
+  searchPlaceholder = 'Search…',
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const containerRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  const selectedOption = options.find((opt) => String(opt.value) === String(value));
+  const trimmedQuery = query.trim().toLowerCase();
+
+  const filteredOptions = trimmedQuery
+    ? options.filter((opt) => {
+        const haystack = `${opt.label || ''} ${opt.searchText || ''}`.toLowerCase();
+        return haystack.includes(trimmedQuery);
+      })
+    : options;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setHighlightedIndex(-1);
+      searchInputRef.current?.focus();
+    } else {
+      setQuery('');
+      setHighlightedIndex(-1);
+    }
+  }, [isOpen]);
+
+  const handleSelect = (nextValue) => {
+    onChange(nextValue || null);
+    setIsOpen(false);
+    setQuery('');
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      setIsOpen(false);
+      return;
+    }
+    if (filteredOptions.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev < 0 ? 0 : (prev + 1) % filteredOptions.length));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev <= 0 ? filteredOptions.length - 1 : prev - 1));
+    } else if (e.key === 'Enter' && highlightedIndex >= 0) {
+      e.preventDefault();
+      const target = filteredOptions[highlightedIndex];
+      if (target) handleSelect(target.value);
+    }
+  };
+
+  return (
+    <div className="relative" ref={containerRef}>
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setIsOpen((prev) => !prev)}
+          aria-expanded={isOpen}
+          aria-haspopup="listbox"
+          className={`w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 hover:bg-white focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all flex items-center justify-between gap-2 text-left ${
+            selectedOption ? 'pr-12' : 'pr-8'
+          }`}
+        >
+          <span className={`truncate ${selectedOption ? 'text-slate-800 font-medium' : 'text-slate-600'}`}>
+            {selectedOption ? selectedOption.label : 'All'}
+          </span>
+        </button>
+
+        {selectedOption && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSelect(null);
+            }}
+            aria-label="Clear selection"
+            className="absolute right-7 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        <ChevronDown
+          className={`w-4 h-4 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 transition-transform ${
+            isOpen ? 'rotate-180' : ''
+          }`}
+        />
+      </div>
+
+      {isOpen && (
+        <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-50 overflow-hidden">
+          <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  const nextQuery = e.target.value;
+                  setQuery(nextQuery);
+                  setHighlightedIndex(nextQuery.trim() ? 0 : -1);
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder={searchPlaceholder}
+                className="w-full text-xs pl-7 pr-7 py-1.5 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 placeholder:text-slate-400"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div role="listbox" className="max-h-52 overflow-y-auto py-1">
+            {!trimmedQuery && (
+              <button
+                type="button"
+                role="option"
+                aria-selected={!selectedOption}
+                onClick={() => handleSelect(null)}
+                className={`w-full text-left px-3 py-1.5 text-sm flex items-center justify-between gap-2 transition-colors ${
+                  !selectedOption
+                    ? 'bg-sky-50 text-sky-700 font-medium'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>All</span>
+                {!selectedOption && <Check className="w-3.5 h-3.5 text-sky-600 shrink-0" />}
+              </button>
+            )}
+
+            {filteredOptions.length === 0 ? (
+              <div className="px-3 py-4 text-xs text-slate-400 text-center">
+                No matching options
+              </div>
+            ) : (
+              filteredOptions.map((opt, idx) => {
+                const isSelected = String(opt.value) === String(value);
+                const isHighlighted = idx === highlightedIndex;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => handleSelect(opt.value)}
+                    className={`w-full text-left px-3 py-1.5 text-sm flex items-center justify-between gap-2 transition-colors ${
+                      isSelected
+                        ? 'bg-sky-50 text-sky-700 font-medium'
+                        : isHighlighted
+                          ? 'bg-slate-100 text-slate-900'
+                          : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-sky-600 shrink-0" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

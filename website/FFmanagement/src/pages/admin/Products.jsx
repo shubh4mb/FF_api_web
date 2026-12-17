@@ -44,7 +44,15 @@ const Products = () => {
     {
       key: 'merchantId._id',
       label: 'Merchant',
-      options: merchantsList.map(m => ({ label: m.shopName || m.name || m.ownerName || 'Unknown Merchant', value: m._id })),
+      searchable: true,
+      searchPlaceholder: 'Search merchant...',
+      options: merchantsList
+        .map(m => ({
+          label: m.shopName || m.name || m.ownerName || 'Unknown Merchant',
+          value: m._id,
+          searchText: [m.shopName, m.name, m.ownerName, m.phoneNumber].filter(Boolean).join(' '),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
     },
     {
       key: 'zone',
