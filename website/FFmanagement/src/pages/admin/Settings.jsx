@@ -213,7 +213,7 @@ const Settings = () => {
 
             {/* Section 1: Live Ordering & Maintenance Mode */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+                <div className="p-4 sm:p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                         <div className={`p-2.5 rounded-xl ${config.isOrderPlacementEnabled ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
                             <Power size={22} />
@@ -309,7 +309,7 @@ const Settings = () => {
 
             {/* Section 2: Order Testing Mode (SB Fashion Isolation) */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+                <div className="p-4 sm:p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                         <div className={`p-2.5 rounded-xl ${config.isTestingMode ? 'bg-violet-50 text-violet-600' : 'bg-gray-100 text-gray-500'}`}>
                             <Sparkles size={22} />

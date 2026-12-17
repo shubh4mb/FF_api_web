@@ -184,8 +184,8 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
         
         {/* Order Volume Chart */}
-        <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm">
-          <div className="flex items-center justify-between mb-6">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 border border-slate-100 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6">
             <div>
               <h3 className="text-lg font-bold text-slate-800">Order Volume</h3>
               <p className="text-sm text-slate-500">Total vs Returned (Last 30 Days)</p>
@@ -249,8 +249,8 @@ const Dashboard = () => {
         </div>
 
         {/* Return Rate Chart */}
-        <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm">
-          <div className="flex items-center justify-between mb-6">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 border border-slate-100 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6">
             <div>
               <h3 className="text-lg font-bold text-slate-800">Return Rate Analysis</h3>
               <p className="text-sm text-slate-500">Percentage of returns per day</p>

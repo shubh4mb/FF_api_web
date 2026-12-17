@@ -444,7 +444,7 @@ const IncentiveManagement = () => {
             </div>
 
             {/* Modal Body */}
-            <form onSubmit={handleSubmit} className="p-8 max-h-[70vh] overflow-y-auto space-y-8 scrollbar-hide">
+            <form onSubmit={handleSubmit} className="p-4 sm:p-8 max-h-[75vh] overflow-y-auto space-y-5 sm:space-y-8 scrollbar-hide">
               {/* Basic Info */}
               <div className="space-y-4">
                 <div className="flex items-center gap-2 text-sky-600 font-bold text-sm border-b border-sky-100 pb-2">

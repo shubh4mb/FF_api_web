@@ -2534,6 +2534,7 @@ export const createProductFull = async (req, res) => {
       success: true, 
       message: "Product created with variants successfully", 
       productId: baseProductCode,
+      styleGroupId,
       ...(req.aiMetadata ? { aiMetadata: req.aiMetadata } : {})
     });
   } catch (err) {

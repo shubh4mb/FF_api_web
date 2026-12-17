@@ -574,16 +574,16 @@ function CampaignFormModal({ collection, categories, submitting, onSubmit, onClo
   return (
     <>
       <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-[36px] w-full max-w-3xl shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto flex flex-col">
+        <div className="bg-white rounded-2xl sm:rounded-[36px] w-full max-w-3xl shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto flex flex-col">
           
           {/* Modal Header */}
-          <div className="p-8 pb-4 border-b border-slate-100 flex justify-between items-center bg-white sticky top-0 z-10">
-            <div>
+          <div className="p-4 sm:p-8 pb-3 sm:pb-4 border-b border-slate-100 flex justify-between items-center gap-3 bg-white sticky top-0 z-10">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="p-1.5 bg-amber-100 text-amber-700 rounded-lg">
+                <span className="p-1.5 bg-amber-100 text-amber-700 rounded-lg shrink-0">
                   <Sparkles size={18} />
                 </span>
-                <h2 className="text-2xl font-black text-slate-800 tracking-tight uppercase">
+                <h2 className="text-lg sm:text-2xl font-black text-slate-800 tracking-tight uppercase truncate">
                   {collection ? 'Edit Campaign / Drop' : 'Create Campaign / Festive Drop'}
                 </h2>
               </div>
@@ -613,7 +613,7 @@ function CampaignFormModal({ collection, categories, submitting, onSubmit, onClo
             ))}
           </div>
 
-          <form onSubmit={handleSubmit} className="p-8 space-y-6 flex-1">
+          <form onSubmit={handleSubmit} className="p-4 sm:p-8 space-y-5 sm:space-y-6 flex-1">
             
             {/* TAB 1: GENERAL & SCHEDULE */}
             {activeTab === 'general' && (

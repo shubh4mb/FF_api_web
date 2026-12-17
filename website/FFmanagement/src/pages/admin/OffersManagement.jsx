@@ -371,9 +371,9 @@ function OfferFormModal({ offer, submitting, categories, collections, onSubmit, 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div className="bg-slate-50 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-auto shadow-2xl flex flex-col">
-        <div className="sticky top-0 bg-white border-b border-slate-200 p-6 z-10 flex justify-between items-center rounded-t-2xl">
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-800">
+        <div className="sticky top-0 bg-white border-b border-slate-200 p-4 sm:p-6 z-10 flex justify-between items-center gap-3 rounded-t-2xl">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-extrabold text-slate-800 truncate">
               {offer ? 'Edit Platform Offer' : 'Create Platform Offer'}
             </h2>
             <p className="text-sm text-slate-500 mt-1">Design global promotions across the platform.</p>
