@@ -4,7 +4,7 @@ import { addBaseProduct, addVariant, getBaseProducts, getVariants, updateVariant
 import { deleteVariant, addBrand, getBrands, getBaseProductById, getProductsByMerchantId, uploadProductImage, deleteImage, deleteProduct, updatePrice, editProduct, editVariant, updateVariantSizeStock, updateMultipleVariantSizes, getAllBrands, bulkUploadProducts, updateMatchingProducts } from '../controllers/merchantController/product.controllers.js';
 
 import { addMerchant } from '../controllers/merchantController/merchant.controller.js';
-import { loginMerchant, registerMerchant, updateMerchantShopDetails, updateMerchantBranding, updateMerchantBankDetails, updateMerchantKYC, updateMerchantOperatingHours, activateMerchant, registerPhone, sendEmailOtp, verifyEmailOtp, getMerchantByEmail, toggleMerchantOnlineStatus, refreshMerchantToken, logoutMerchant, addPushToken, forgotPasswordMerchant, resetPasswordMerchant } from '../controllers/merchantController/authControllers.js';
+import { loginMerchant, registerMerchant, updateMerchantShopDetails, updateMerchantBranding, updateMerchantBankDetails, updateMerchantKYC, updateMerchantOperatingHours, activateMerchant, registerPhone, sendEmailOtp, verifyEmailOtp, getMerchantByEmail, toggleMerchantOnlineStatus, refreshMerchantToken, logoutMerchant, addPushToken, forgotPasswordMerchant, resetPasswordMerchant, updateMerchantLocationStatus } from '../controllers/merchantController/authControllers.js';
 import { getAllOrder, saveProductDetails, requestOrderCancellation, getMyWarehouseSales } from '../controllers/merchantController/order.controllers.js';
 import { authMiddlewareMerchant, authMiddlewareMerchantOptional } from '../middleware/jwtAuth.js';
 import { getWalletDetails } from '../helperFns/walletHelper.js';
@@ -540,5 +540,8 @@ router.delete('/warehouse-products/:warehouseProductId', authMiddlewareMerchant,
 // Trending Now Curation (FIFO Quota Managed by Admin)
 router.get('/trending', authMiddlewareMerchant, getMerchantTrendingProducts);
 router.put('/trending/:styleGroupId', authMiddlewareMerchant, toggleMerchantTrendingProduct);
+
+// Location-based automatic Online/Offline sync
+router.post('/location-status', authMiddlewareMerchant, updateMerchantLocationStatus);
 
 export default router;

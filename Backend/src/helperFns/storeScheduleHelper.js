@@ -138,7 +138,8 @@ export async function syncScheduledMerchantsOnlineStatus(MerchantModel, io = nul
 }
 
 export function sanitizeOperatingHoursInput(hours = {}, configuredBy = null) {
-  const autoStatusMode = hours?.autoStatusMode === 'schedule' ? 'schedule' : 'manual';
+  const rawMode = hours?.autoStatusMode;
+  const autoStatusMode = ['manual', 'schedule', 'location'].includes(rawMode) ? rawMode : 'manual';
   const weeklySchedule =
     hours?.weeklySchedule && typeof hours.weeklySchedule === 'object' && !Array.isArray(hours.weeklySchedule)
       ? hours.weeklySchedule

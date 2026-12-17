@@ -1,4 +1,5 @@
 import Order from "../../models/order.model.js";
+import Merchant from "../../models/merchant.model.js";
 import deliveryRiderModel from "../../models/deliveryRider.model.js";
 import PendingOrder from "../../models/pendingOrders.model.js";
 import { getRiderMeta, setRiderMeta, geoAdd, setHeartbeat } from "../../helperFns/deliveryRiderFns.js";
@@ -1349,5 +1350,85 @@ export const uploadReturnPhotos = async (req, res) => {
   } catch (err) {
     console.error("Return photo upload error:", err);
     return res.status(500).json({ message: err?.message || "Photo upload failed. Please try again." });
+  }
+};
+
+export const reportShopClosed = async (req, res) => {
+  try {
+    const cleanOrderId = normalizeOrderId(req.params.orderId || req.body?.orderId);
+    const riderId = req.riderId;
+    const note = String(req.body?.note || '').trim();
+
+    if (!cleanOrderId) {
+      return res.status(400).json({ message: 'Valid orderId is required' });
+    }
+
+    const order = await findAnyOrderById(cleanOrderId);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+    if (!isRiderAssignedToOrder(order, riderId)) {
+      return res.status(403).json({ message: 'You are not assigned to this order' });
+    }
+
+    const allowedStatuses = ['placed', 'accepted', 'packed', 'en_route_pickup', 'at_pickup'];
+    if (!allowedStatuses.includes(order.orderStatus)) {
+      return res.status(400).json({
+        message: `Cannot report shop closed when order is "${order.orderStatus}"`,
+      });
+    }
+
+    order.orderStatus = 'cancelled';
+    order.cancellationReason = note ? `Shop physically closed (${note})` : 'Shop physically closed at pickup';
+    order.cancelledBy = 'rider';
+    order.cancelledAt = new Date();
+    await order.save();
+
+    // Release reserved stock on ProductFlat
+    if (Array.isArray(order.items)) {
+      for (const item of order.items) {
+        if (item.variantId) {
+          await ProductFlat.updateOne(
+            { _id: item.variantId, reservedStock: { $gt: 0 } },
+            { $inc: { reservedStock: -(item.quantity || 1) } }
+          ).catch(() => {});
+        }
+      }
+    }
+
+    // Mark store offline so no further orders are routed while closed
+    if (order.merchantId) {
+      await Merchant.updateOne({ _id: order.merchantId }, { $set: { isOnline: false } }).catch(() => {});
+    }
+
+    // Free rider for next orders
+    await deliveryRiderModel.updateOne(
+      { _id: riderId },
+      { $set: { currentOrderId: null, isAvailable: true } }
+    ).catch(() => {});
+
+    const io = getIO();
+    if (io) {
+      emitOrderUpdate(io, cleanOrderId, order);
+      if (order.merchantId) {
+        io.to(`merchant_${order.merchantId}`).emit('onlineStatusUpdated', {
+          merchantId: String(order.merchantId),
+          isOnline: false,
+        });
+      }
+    }
+
+    await notifyOrderEvent(order, 'ORDER_CANCELLED', {
+      title: 'Store Closed — Order Cancelled',
+      body: `Our rider found the store closed for Order #${cleanOrderId.slice(-6).toUpperCase()}. Any online payment will be refunded automatically.`,
+    }).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      message: 'Shop closed reported. Customer notified and order cancelled.',
+    });
+  } catch (err) {
+    console.error('reportShopClosed error:', err);
+    return res.status(500).json({ message: err?.message || 'Failed to report closed shop' });
   }
 };

@@ -535,6 +535,66 @@ export const updateMerchantOperatingHours = async (req, res) => {
   }
 };
 
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export const updateMerchantLocationStatus = async (req, res) => {
+  try {
+    const merchantId = req.merchantId;
+    const lat = Number(req.body?.latitude);
+    const lng = Number(req.body?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ message: 'Valid latitude and longitude are required' });
+    }
+
+    const merchant = await Merchant.findById(merchantId).select('isOnline operatingHours address.location storeType');
+    if (!merchant) {
+      return res.status(404).json({ message: 'Merchant not found' });
+    }
+    if (merchant.operatingHours?.autoStatusMode !== 'location') {
+      return res.status(200).json({
+        updated: false,
+        isOnline: merchant.isOnline,
+        autoStatusMode: merchant.operatingHours?.autoStatusMode || 'manual',
+      });
+    }
+
+    const coords = merchant.address?.location?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) {
+      return res.status(400).json({ message: 'Shop location coordinates not configured' });
+    }
+
+    const [shopLng, shopLat] = coords;
+    const distanceMeters = Math.round(haversineMeters(lat, lng, Number(shopLat), Number(shopLng)));
+    const radiusMeters = Number(merchant.operatingHours?.locationGeofenceRadiusMeters || 250);
+    const shouldBeOnline = distanceMeters <= radiusMeters;
+
+    if (Boolean(merchant.isOnline) !== shouldBeOnline) {
+      merchant.isOnline = shouldBeOnline;
+      await merchant.save();
+    }
+
+    return res.status(200).json({
+      updated: true,
+      isOnline: shouldBeOnline,
+      distanceMeters,
+      radiusMeters,
+      autoStatusMode: 'location',
+    });
+  } catch (error) {
+    console.error('updateMerchantLocationStatus error:', error);
+    return res.status(500).json({ message: 'Failed to sync location status' });
+  }
+};
+
 export const activateMerchant = async (req, res) => {
   try {
     const { merchantId } = req.params;

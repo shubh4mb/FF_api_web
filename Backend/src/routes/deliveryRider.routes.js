@@ -26,7 +26,8 @@ import {
   confirmQrCollection,
   reportDeliveryFeeRefusal,
   confirmCashCollection,
-  uploadReturnPhotos
+  uploadReturnPhotos,
+  reportShopClosed
 } from '../controllers/deliveryRiderController/orderController.js';
 import { getAllZones } from '../controllers/adminControllers/zone.controllers.js';
 import { startOnlineSession, endOnlineSession, getSessionHistory } from '../controllers/deliveryRiderController/sessionController.js';
@@ -74,6 +75,7 @@ router.post("/orders/:orderId/confirm-qr-collection", authMiddlewareRider, confi
 router.post("/orders/:orderId/confirm-cash-collection", authMiddlewareRider, confirmCashCollection);
 router.post("/order/confirmCashCollection", authMiddlewareRider, confirmCashCollection);
 router.post("/orders/:orderId/report-delivery-fee-refusal", authMiddlewareRider, reportDeliveryFeeRefusal);
+router.post("/orders/:orderId/report-shop-closed", authMiddlewareRider, reportShopClosed);
 
 // === Online Session ===
 router.post("/session/start", authMiddlewareRider, startOnlineSession);

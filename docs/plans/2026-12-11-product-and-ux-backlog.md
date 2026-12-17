@@ -31,7 +31,7 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - **Special rule for `"Prefer not to say"`:** Default to **Female** initially (and inform the user it's set as default), **but** adaptively remember and restore whichever gender tab they used last across sessions in local app storage (`AsyncStorage` / `SecureStore`) instead of locking back to Female.
   - Also allow changing the saved gender preference from **Profile** (`app/(app)/profile.tsx`).
 
-## 5. Merchant Store Online/Offline Scheduling (Now) & Location-Based Status + Rider Closed-Shop Handling (Later) — `[DONE (Time-based scheduling; future items noted)]`
+## 5. Merchant Store Online/Offline Scheduling & Location-Based Status + Rider Closed-Shop Handling (`FF_api_web` + `MerchantModule` + `FlashFits-Delivery-App`) — `[DONE]`
 - **Needed NOW (Time-based store scheduling across `FF_api_web`, `MerchantModule`, `FlashFitsv2`):**
   - Merchants (especially physical shops) can choose how store online/offline status is managed; implement **time-based scheduling** first.
   - Allow merchants to configure **open and close times per day of the week** with a UX-friendly schedule editor supporting **repeat options** (e.g. Every day / Mon–Fri / Weekends) **with per-day overrides**.
