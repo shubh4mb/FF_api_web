@@ -95,6 +95,12 @@ const productFlatSchema = new mongoose.Schema({
     }
   ],
   isTriable: { type: Boolean, default: true },
+  isMerchantTrending: { type: Boolean, default: false, index: true },
+  merchantTrendingAt: { type: Date, default: null },
+  isAdminTrending: { type: Boolean, default: false, index: true },
+  adminTrendingAt: { type: Date, default: null },
+  isTrendingBlocked: { type: Boolean, default: false },
+  trendingPriority: { type: Number, default: 0 },
   ratings: { type: Number, default: 0 },
   numReviews: { type: Number, default: 0 },
   isActive: { type: Boolean, default: true },
@@ -127,6 +133,7 @@ productFlatSchema.index({ gender: 1, subCategoryId: 1 });
 productFlatSchema.index({ merchantId: 1, gender: 1 });
 productFlatSchema.index({ styleGroupId: 1, "color.name": 1, size: 1 }, { unique: true });
 productFlatSchema.index({ additionalCategoryIds: 1 });
+productFlatSchema.index({ merchantId: 1, isMerchantTrending: 1, merchantTrendingAt: 1 });
 
 productFlatSchema.pre('save', function (next) {
   if (this.isNew && !this.productCode) {

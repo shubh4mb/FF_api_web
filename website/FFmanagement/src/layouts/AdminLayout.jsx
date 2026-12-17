@@ -78,8 +78,8 @@ const AdminLayout = () => {
         </header>
 
         {/* Main Body */}
-        <main className="flex-1 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-5 lg:p-10 animate-in fade-in slide-in-from-bottom-2 duration-500">
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 lg:p-10 min-h-[calc(100vh-160px)]">
+        <main className="flex-1 p-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-5 lg:p-10 animate-in fade-in slide-in-from-bottom-2 duration-500">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-6 lg:p-10 min-h-[calc(100vh-160px)]">
             <Outlet />
           </div>
         </main>

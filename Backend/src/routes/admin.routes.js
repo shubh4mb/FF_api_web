@@ -12,6 +12,12 @@ import { getAppConfig, updateAppConfig, generateDummyReceipt } from '../controll
 import { getDashboardStats } from '../controllers/adminControllers/dashboard.controllers.js';
 import { verifyAdmin } from '../middleware/adminAuth.middleware.js';
 import { getAdminKidsWaitlist } from '../controllers/userControllers/kidsWaitlist.controllers.js';
+import {
+  getAdminTrendingOverview,
+  updateAdminTrendingQuota,
+  updateAdminTrendingProduct,
+  searchAdminTrendingProducts,
+} from '../controllers/adminControllers/trending.controllers.js';
 import adminBannerRoutes from './adminBanner.routes.js';
 import adminFinanceRoutes from './adminFinance.routes.js';
 import adminOtaRoutes from './adminOta.routes.js';
@@ -472,6 +478,12 @@ router.post('/warehouse/orders/:orderId/settle', verifyAdmin, settleWarehouseOrd
 
 // Kids Launch Waitlist
 router.get('/kids-waitlist', verifyAdmin, getAdminKidsWaitlist);
+
+// Trending Now Management & FIFO Quota
+router.get('/trending', verifyAdmin, getAdminTrendingOverview);
+router.put('/trending/quota', verifyAdmin, updateAdminTrendingQuota);
+router.put('/trending/product/:styleGroupId', verifyAdmin, updateAdminTrendingProduct);
+router.get('/trending/search-products', verifyAdmin, searchAdminTrendingProducts);
 
 export default router;
 

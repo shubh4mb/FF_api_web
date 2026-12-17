@@ -504,7 +504,7 @@ const MerchantStatus = () => {
         {/* Row 1: Search & Filter Tabs */}
         <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
           {/* Search bar */}
-          <div className="relative flex-1 min-w-[260px]">
+          <div className="relative flex-1 w-full sm:min-w-[260px]">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"

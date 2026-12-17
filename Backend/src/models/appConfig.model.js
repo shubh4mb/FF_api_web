@@ -64,6 +64,13 @@ const appConfigSchema = new mongoose.Schema(
             max: 100,
         },
 
+        // ── Trending Now Curation Quota ──
+        merchantTrendingQuota: {
+            type: Number,
+            default: 15, // Default max Trending Now slots per merchant; admin-configurable with FIFO trim
+            min: 0,
+        },
+
         // ── Order Placement / Maintenance Mode ──
         isOrderPlacementEnabled: {
             type: Boolean,

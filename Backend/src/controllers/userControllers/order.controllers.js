@@ -17,6 +17,7 @@ import crypto from 'crypto';
 import { enqueueOrder } from "../../helperFns/orderFns.js";
 import { notifyOrderEvent } from "../../helperFns/notificationHelper.js";
 import { isBackendInTestMode } from "../../helperFns/testModeHelper.js";
+import { recordUserOrderSignal } from "../../helperFns/preferenceHelper.js";
 import mongoose from 'mongoose';
 import {
   findBestOffers,
@@ -384,6 +385,11 @@ export const createRazorpayOrder = async (req, res) => {
     });
 
   await pendingOrder.save();
+
+  recordUserOrderSignal(
+    req.user?.userId,
+    merchantItems.map(it => it.productId).filter(Boolean)
+  );
 
   // Reserve stock in ProductFlat for ordered merchant items
   for (const item of merchantItems) {

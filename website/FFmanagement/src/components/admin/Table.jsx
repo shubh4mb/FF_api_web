@@ -140,7 +140,7 @@ export default function ReusableAdminTable({
                 </button>
 
                 {filterMenuOpen && (
-                  <div className="absolute left-0 top-full mt-2 bg-white rounded-xl shadow-xl border border-slate-200 p-4 z-50 min-w-[240px] space-y-3">
+                  <div className="absolute left-0 top-full mt-2 bg-white rounded-xl shadow-xl border border-slate-200 p-4 z-50 min-w-[240px] max-w-[calc(100vw-2rem)] space-y-3">
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Filters</span>
                       {activeFilterCount > 0 && (

@@ -6,6 +6,12 @@ import Warehouse from '../../models/warehouse.model.js';
 import mongoose from 'mongoose';
 import Collection from '../../models/collection.model.js';
 import ProductFlat from '../../models/productFlat.model.js';
+import User from '../../models/user.model.js';
+import {
+  getCachedRecommendations,
+  setCachedRecommendations,
+  recordUserSearchSignal,
+} from '../../helperFns/preferenceHelper.js';
 import { generateColorVariantId, convertToLegacyFormat } from '../../utils/variantAdapter.js';
 import { body, validationResult } from 'express-validator'
 import { buildFlexibleSearchRegex } from '../../helperFns/searchHelper.js';
@@ -554,10 +560,55 @@ export const trendingProducts = async (req, res) => {
       .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
       .populate('brandId', 'name isActive')
       .populate('warehouseId', 'name isActive isOnline')
-      .sort({ numReviews: -1, ratings: -1 })
+      .sort({ isAdminTrending: -1, trendingPriority: -1, isMerchantTrending: -1, numReviews: -1, ratings: -1 })
+      .limit(120)
       .lean();
-    const cards = flatToCardData(flatProducts, req).slice(0, 15);
-    return res.status(200).json(cards);
+
+    const curatedInfoByGroup = new Map();
+    for (const fp of flatProducts) {
+      const sgId = String(fp.styleGroupId);
+      const isBlocked = Boolean(fp.isTrendingBlocked);
+      const isCurated = !isBlocked && (Boolean(fp.isAdminTrending) || Boolean(fp.isMerchantTrending));
+      const existing = curatedInfoByGroup.get(sgId);
+      const priority = Number(fp.trendingPriority || 0) + (fp.isAdminTrending ? 100 : 0);
+      if (!existing || (isCurated && (!existing.isCurated || priority > existing.priority))) {
+        curatedInfoByGroup.set(sgId, { isCurated, priority });
+      }
+    }
+
+    const nearbyRankMap = new Map();
+    if (Array.isArray(req.nearbyMerchantIds)) {
+      req.nearbyMerchantIds.forEach((id, idx) => nearbyRankMap.set(String(id), idx));
+    }
+
+    const cards = flatToCardData(flatProducts, req);
+    cards.sort((a, b) => {
+      const aCurated = curatedInfoByGroup.get(String(a.styleGroupId))?.isCurated ? 1 : 0;
+      const bCurated = curatedInfoByGroup.get(String(b.styleGroupId))?.isCurated ? 1 : 0;
+      const aNearby = nearbyRankMap.has(String(a.merchantId?._id || a.merchantId)) ? 1 : 0;
+      const bNearby = nearbyRankMap.has(String(b.merchantId?._id || b.merchantId)) ? 1 : 0;
+
+      // Tier 1: Curated + Nearby, Tier 2: Curated, Tier 3: Nearby Organic, Tier 4: Other Organic
+      const aTier = aCurated && aNearby ? 4 : aCurated ? 3 : aNearby ? 2 : 1;
+      const bTier = bCurated && bNearby ? 4 : bCurated ? 3 : bNearby ? 2 : 1;
+      if (aTier !== bTier) return bTier - aTier;
+
+      if (aCurated && bCurated) {
+        const aPrio = curatedInfoByGroup.get(String(a.styleGroupId))?.priority || 0;
+        const bPrio = curatedInfoByGroup.get(String(b.styleGroupId))?.priority || 0;
+        if (aPrio !== bPrio) return bPrio - aPrio;
+      }
+
+      if (aNearby && bNearby) {
+        const aDist = nearbyRankMap.get(String(a.merchantId?._id || a.merchantId)) ?? 9999;
+        const bDist = nearbyRankMap.get(String(b.merchantId?._id || b.merchantId)) ?? 9999;
+        if (aDist !== bDist) return aDist - bDist;
+      }
+
+      return (b.numReviews || 0) - (a.numReviews || 0) || (b.ratings || 0) - (a.ratings || 0);
+    });
+
+    return res.status(200).json(cards.slice(0, 15));
   } catch (error) {
     console.error('Error in trendingProducts:', error.message);
     res.status(500).json({ message: '❌ ' + error.message });
@@ -571,8 +622,21 @@ export const recommendedProducts = async (req, res) => {
     const userId = req.user?.userId;
     const maxResults = Math.min(Math.max(parseInt(limit) || 16, 4), 50);
 
+    // Check bounded LRU cache when serving personalized feed (skip if explicit productIds override)
+    const nearbyKey = Array.isArray(req.nearbyMerchantIds) && req.nearbyMerchantIds.length > 0
+      ? String(req.nearbyMerchantIds[0])
+      : 'all';
+    const cacheKey = userId && !productIds && !wishlistProductIds
+      ? `${userId}::${gender || 'All'}::${maxResults}::${nearbyKey}`
+      : null;
+    if (cacheKey) {
+      const cached = getCachedRecommendations(cacheKey);
+      if (cached) return res.status(200).json(cached);
+    }
+
     const anchorIds = new Set();
     const excludedStyleGroupIds = new Set();
+    let preferenceProfile = null;
 
     // 1. Explicit product / wishlist IDs passed from client (e.g. wishlist screen)
     const rawIds = productIds || wishlistProductIds;
@@ -587,12 +651,24 @@ export const recommendedProducts = async (req, res) => {
       });
     }
 
-    // 2. Fetch Wishlist & Cart from DB if authenticated
+    // 2. Fetch Wishlist, Cart & Preference Profile (shopping + search history) if authenticated
     if (userId) {
-      const [wishlistDocs, cartDoc] = await Promise.all([
+      const [wishlistDocs, cartDoc, userDoc] = await Promise.all([
         Wishlist.find({ userId }).select('productId').lean(),
-        Cart.findOne({ userId }).select('items.productId').lean()
+        Cart.findOne({ userId }).select('items.productId').lean(),
+        User.findById(userId).select('preferenceProfile').lean()
       ]);
+
+      preferenceProfile = userDoc?.preferenceProfile || null;
+      if (Array.isArray(preferenceProfile?.purchasedStyleGroupIds)) {
+        preferenceProfile.purchasedStyleGroupIds.slice(0, 10).forEach(sgId => {
+          if (sgId) {
+            const str = String(sgId);
+            anchorIds.add(str);
+            excludedStyleGroupIds.add(str);
+          }
+        });
+      }
 
       if (wishlistDocs && wishlistDocs.length > 0) {
         wishlistDocs.forEach(w => {
@@ -779,6 +855,53 @@ export const recommendedProducts = async (req, res) => {
       }
     }
 
+    // ── Search Pattern & SubCategory Preference Affinity ──
+    if (preferenceProfile && collectedCandidates.length < maxResults) {
+      const searchTerms = Array.isArray(preferenceProfile.recentSearchKeywords)
+        ? preferenceProfile.recentSearchKeywords.slice(0, 5)
+        : [];
+      const topSubCats = Array.isArray(preferenceProfile.topSubCategoryIds)
+        ? preferenceProfile.topSubCategoryIds.slice(0, 5)
+        : [];
+
+      if (searchTerms.length > 0 || topSubCats.length > 0) {
+        const prefOr = [];
+        if (topSubCats.length > 0) {
+          prefOr.push({ subCategoryId: { $in: topSubCats } });
+        }
+        if (searchTerms.length > 0) {
+          const termRegex = new RegExp(
+            searchTerms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+            'i'
+          );
+          prefOr.push({ name: termRegex }, { tags: termRegex }, { styleName: termRegex });
+        }
+        const prefFilter = {
+          ...baseFilter,
+          styleGroupId: { $nin: Array.from(collectedStyleGroupIds) },
+          $or: prefOr,
+        };
+        if (gender && gender !== 'All') {
+          prefFilter.gender = { $in: [gender.toUpperCase(), 'UNISEX'] };
+        }
+        const prefDocs = await ProductFlat.find(prefFilter)
+          .populate('merchantId', 'shopName isOnline isZoneLive fulfillmentType isActive isVerified status warehouseAssignments')
+          .populate('brandId', 'name isActive')
+          .populate('warehouseId', 'name isActive isOnline')
+          .sort({ ratings: -1, numReviews: -1 })
+          .limit(maxResults)
+          .lean();
+
+        for (const item of prefDocs) {
+          if (!collectedStyleGroupIds.has(item.styleGroupId)) {
+            collectedStyleGroupIds.add(item.styleGroupId);
+            collectedCandidates.push(item);
+            if (collectedCandidates.length >= maxResults * 1.5) break;
+          }
+        }
+      }
+    }
+
     // ── TIER 4: Discovery / Gender-Free Fallback ──
     // When wishlist is empty, or when recommendations pool is still low (< 6)
     if (collectedCandidates.length < 6) {
@@ -835,6 +958,9 @@ export const recommendedProducts = async (req, res) => {
 
     // Transform into standard ProductCard objects
     const cards = flatToCardData(collectedCandidates, req).slice(0, maxResults);
+    if (cacheKey) {
+      setCachedRecommendations(cacheKey, cards);
+    }
     return res.status(200).json(cards);
   } catch (error) {
     console.error('Error in recommendedProducts:', error.message);
@@ -865,6 +991,10 @@ export const getFilteredProducts = async (req, res) => {
       sortBy = 'newest',
       collectionId,
     } = req.body;
+
+    if (search && String(search).trim().length >= 2 && req.user?.userId) {
+      recordUserSearchSignal(req.user.userId, search);
+    }
 
     const pageNum = Math.max(1, parseInt(page));
     const limitNum = Math.min(50, Math.max(1, parseInt(limit)));

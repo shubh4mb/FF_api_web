@@ -24,6 +24,7 @@ function Sidebar({ isOpen, onClose }) {
     { to: '/admin/warehouse-orders', label: 'Warehouse Orders', roles: ['superadmin', 'admin'] },
     { to: '/admin/offers', label: 'Offers', roles: ['superadmin', 'admin'] },
     { to: '/admin/collections', label: 'Collections', roles: ['superadmin', 'admin'] },
+    { to: '/admin/trending', label: 'Trending Now', roles: ['superadmin', 'admin'] },
     { to: '/admin/incentives', label: 'Incentives', roles: ['superadmin', 'admin'] },
     { to: '/admin/payouts', label: 'Payouts', roles: ['superadmin', 'admin'] },
     { to: '/admin/transactions', label: 'Transactions', roles: ['superadmin', 'admin'] },

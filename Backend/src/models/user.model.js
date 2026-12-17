@@ -118,6 +118,13 @@ const userSchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
+  preferenceProfile: {
+    topSubCategoryIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Category' }],
+    topBrandIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Brand' }],
+    recentSearchKeywords: [{ type: String }],
+    purchasedStyleGroupIds: [{ type: String }],
+    updatedAt: { type: Date, default: null },
+  },
 }, { timestamps: true });
 
 // Pre-save hook to generate a unique referral code for new users

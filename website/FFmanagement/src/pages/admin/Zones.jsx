@@ -101,6 +101,7 @@ const Zones = () => {
               <p>No zones found. Create one to get started.</p>
             </div>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 text-sm border-b leading-normal">
@@ -146,6 +147,7 @@ const Zones = () => {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}

@@ -135,7 +135,7 @@ const Hubs = () => {
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-sky-500"></div>
         </div>
       ) : (
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
           {hubs.length === 0 ? (
             <div className="p-12 text-center text-slate-500">
               <MapPin className="mx-auto h-12 w-12 text-slate-300 mb-4" />

@@ -13,6 +13,7 @@ import { getMerchantById } from '../controllers/merchantController/merchant.cont
 import { getMerchantAnalytics } from '../controllers/merchantController/analytics.controller.js';
 import { getMerchantCourierOrders, updateCourierOrderStatus, updateCourierOrderReturnStatus } from '../controllers/userControllers/courierOrder.controllers.js';
 import { getAllCollections } from '../controllers/adminControllers/collection.controllers.js';
+import { getMerchantTrendingProducts, toggleMerchantTrendingProduct } from '../controllers/merchantController/trending.controllers.js';
 import WeeklyPayout from '../models/weeklyPayout.model.js';
 import Transaction from '../models/transaction.model.js';
 import { getCurrentWeekBounds } from '../helperFns/weeklyPayoutHelper.js';
@@ -535,5 +536,9 @@ router.post(
 router.patch('/warehouse-products/:warehouseProductId', authMiddlewareMerchant, updateMyWarehouseProduct);
 router.patch('/warehouse-products/:warehouseProductId/stock', authMiddlewareMerchant, updateMyWarehouseProductStock);
 router.delete('/warehouse-products/:warehouseProductId', authMiddlewareMerchant, deleteMyWarehouseProduct);
+
+// Trending Now Curation (FIFO Quota Managed by Admin)
+router.get('/trending', authMiddlewareMerchant, getMerchantTrendingProducts);
+router.put('/trending/:styleGroupId', authMiddlewareMerchant, toggleMerchantTrendingProduct);
 
 export default router;

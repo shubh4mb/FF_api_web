@@ -18,6 +18,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { logAuditEvent } from "../../utils/auditLogger.js";
 import AppConfig from "../../models/appConfig.model.js";
 import { isBackendInTestMode } from "../../helperFns/testModeHelper.js";
+import { recordUserOrderSignal } from "../../helperFns/preferenceHelper.js";
 import { sendOrderAlertToWhatsApp } from "../../services/whatsapp.service.js";
 import { sendOrderAlertToTelegram } from "../../services/telegramBot.service.js";
 import { getIO } from "../../config/socket.js";
@@ -305,6 +306,11 @@ export const initiateCourierOrder = async (req, res) => {
     });
 
     await courierOrder.save();
+
+    recordUserOrderSignal(
+      req.user?.userId,
+      orderItems.map(it => it.productId).filter(Boolean)
+    );
 
     // Reserve stock in ProductFlat for ordered courier items
     for (const item of orderItems) {
@@ -647,6 +653,11 @@ export const initiateCourierCheckout = async (req, res) => {
       });
 
       await courierOrder.save();
+
+    recordUserOrderSignal(
+      req.user?.userId,
+      orderItems.map(it => it.productId).filter(Boolean)
+    );
       createdOrders.push(courierOrder);
     }
 
