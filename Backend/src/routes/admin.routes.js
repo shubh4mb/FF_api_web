@@ -18,6 +18,14 @@ import {
   updateAdminTrendingProduct,
   searchAdminTrendingProducts,
 } from '../controllers/adminControllers/trending.controllers.js';
+import {
+  getAllEmailTemplates,
+  createEmailTemplate,
+  updateEmailTemplate,
+  resetEmailTemplate,
+  deleteEmailTemplate,
+  previewEmailTemplate,
+} from '../controllers/adminControllers/emailTemplate.controllers.js';
 import adminBannerRoutes from './adminBanner.routes.js';
 import adminFinanceRoutes from './adminFinance.routes.js';
 import adminOtaRoutes from './adminOta.routes.js';
@@ -484,6 +492,14 @@ router.get('/trending', verifyAdmin, getAdminTrendingOverview);
 router.put('/trending/quota', verifyAdmin, updateAdminTrendingQuota);
 router.put('/trending/product/:styleGroupId', verifyAdmin, updateAdminTrendingProduct);
 router.get('/trending/search-products', verifyAdmin, searchAdminTrendingProducts);
+
+// Email Templates Manager
+router.get('/email-templates', verifyAdmin, getAllEmailTemplates);
+router.post('/email-templates', verifyAdmin, createEmailTemplate);
+router.put('/email-templates/:id', verifyAdmin, updateEmailTemplate);
+router.post('/email-templates/:id/reset', verifyAdmin, resetEmailTemplate);
+router.delete('/email-templates/:id', verifyAdmin, deleteEmailTemplate);
+router.post('/email-templates/preview', verifyAdmin, previewEmailTemplate);
 
 export default router;
 

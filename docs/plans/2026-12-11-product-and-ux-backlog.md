@@ -69,7 +69,7 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   4. **Tier 4:** Offline stores.
   - **Open design question noted to confirm with user:** Should Tiers 1–3 also be sub-sorted inside Tier 4 (offline stores)? (e.g. recently purchased offline store before other offline stores, vs. strictly distance-sorted offline stores.)
 
-## 10. Branded, Admin-Manageable & Festival-Synced Email Templates (`FF_api_web` + `FF_api_web/website/FFmanagement` Admin Panel) — `[PARTIAL - default branded & festival-synced emails done; Admin UI editor pending]`
+## 10. Branded, Admin-Manageable & Festival-Synced Email Templates (`FF_api_web` + `FF_api_web/website/FFmanagement` Admin Panel) — `[DONE]`
 - **Requirement:**
   - Redesign backend transactional email templates (`services/mail.service.js`, invoice/OTP/order emails) so their visual identity matches the app's default theme (brand cyan `#00C2E8`, matte black `#111418`, clean typography/layout).
   - Make templates **configurable/editable from the Admin Panel (`FF_api_web/website/FFmanagement`)** rather than hardcoded HTML strings.
@@ -182,3 +182,14 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
   - **Tables overflowing mobile viewports (missing `overflow-x-auto` wrapper):** `src/pages/admin/AttributeManagement.jsx:395`, `Hubs.jsx:145`, `ReturnIssues.jsx:388`, `ZipCoverRequests.jsx:97`, `Zones.jsx:104`, and `src/components/admin/ProductDetailsModal.jsx:305`.
   - **Fixed large element widths clipping on 360px–430px screens:** `src/components/admin/Table.jsx:143` (`min-w-[240px]`), `MerchantStatus.jsx:507` (`min-w-[260px]`), `SupportTickets.jsx:554` (`w-[260px]`), `ZipCoverRequests.jsx:119` (`w-[250px]`), and `Category.jsx:196` (`w-[240px]`).
   - **Excessive nested padding & toolbar crowding on mobile:** `AdminLayout.jsx` (`p-3` outer + `p-4` inner card wrapper shrinks usable width on phones); filter bars and page headers across admin pages need responsive `flex-wrap`, full-width mobile inputs/selects (`w-full sm:w-[...]`), and card-list fallbacks for dense tables.
+
+## 30. Product Variant Architecture Normalization (`FF_api_web` + `MerchantModule` + `FlashFitsv2`) — `[NOT VERIFIED / PENDING REVIEW]`
+> **Note:** Findings documented only — **not verified or approved for implementation yet.**
+- **Current Findings (`ProductFlat` + `variantAdapter.js`):**
+  - Every `(Color, Size)` combination is stored as its own flat document in `ProductFlat`, grouped only by a shared `styleGroupId` string.
+  - Product-level metadata (`name`, `description`, `categoryId`, `brandId`, `gender`, `attributes`, `tags`, `images`, `isTriable`, `isActive`, `isMerchantTrending`) is duplicated across every `(Color, Size)` document, requiring `updateMany({ styleGroupId }, ...)` fan-outs and risking sibling drift.
+  - `variant._id` is computed deterministically by MD5-hashing `${styleGroupId}_${colorName}` (`generateColorVariantId`), so renaming a color silently changes `variant._id`.
+  - Listing/feed endpoints over-fetch (`limit * 5`) and deduplicate in JS instead of paginating 1 canonical product document directly.
+- **Industry-Standard Pattern Noted:**
+  - Split into canonical `Product` (parent/style holding shared metadata & color-level media) + `ProductVariant` / `SKU` (immutable `_id`, `productId`, `sku`, `options: { color, size }`, `price`, `mrp`, `stock`, `reservedStock`).
+  - Needs explicit verification, migration plan, and backward-compatibility strategy before any implementation.

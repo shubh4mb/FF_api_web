@@ -37,6 +37,7 @@ function Sidebar({ isOpen, onClose }) {
     { to: '/admin/unresponsive-riders', label: 'Unresponsive Riders', roles: ['superadmin', 'admin'] },
     { to: '/admin/audit-logs', label: 'Audit Logs', roles: ['superadmin', 'admin'] },
     { to: '/admin/notifications', label: 'Push Notifications', roles: ['superadmin', 'admin'] },
+    { to: '/admin/email-templates', label: 'Email Templates', roles: ['superadmin', 'admin'] },
     { to: '/admin/kids-waitlist', label: 'Kids Waitlist', roles: ['superadmin', 'admin'] },
   ];
 
