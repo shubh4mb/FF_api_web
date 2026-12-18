@@ -355,7 +355,24 @@ const OrderSchema = new mongoose.Schema({
       merchantDiscount: { type: Number, default: 0 },
       merchantPayout: { type: Number, default: 0 },
     }
-  ]
+  ],
+
+  // ── Live Customer Instructions for Rider ──
+  riderInstructions: {
+    type: String,
+    default: '',
+    trim: true,
+    maxlength: 300,
+  },
+
+  // ── Closed-Shop Evidence (Rider reportShopClosed) ──
+  shopClosedEvidence: {
+    url: { type: String, default: null },
+    public_id: { type: String, default: null },
+    reportedAt: { type: Date, default: null },
+    distanceMeters: { type: Number, default: null },
+    riderId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryRider', default: null },
+  }
 
 }, { timestamps: true });
 

@@ -193,3 +193,9 @@ Captured verbatim/structured from device testing feedback on `2026-12-11` so not
 - **Industry-Standard Pattern Noted:**
   - Split into canonical `Product` (parent/style holding shared metadata & color-level media) + `ProductVariant` / `SKU` (immutable `_id`, `productId`, `sku`, `options: { color, size }`, `price`, `mrp`, `stock`, `reservedStock`).
   - Needs explicit verification, migration plan, and backward-compatibility strategy before any implementation.
+
+## 31. iOS Dynamic Island / Live Activities & Android Live Updates Notifications (`FlashFitsv2`) — `[PLANNED - Requires Native Build]`
+- **Requirement:** Display Zomato-style live order ETA, status progress bar, and rider status on iOS Lock Screen / Dynamic Island (`ActivityKit`) and Android 16/17+ Live Updates / ongoing notifications (`Notification.ProgressStyle` / OEM lock-screen capsules).
+- **Implementation Notes:**
+  - Cannot be shipped via JS-only OTA updates; requires native Expo config plugin + iOS `WidgetKit` / `ActivityKit` Swift extension + Android native foreground/ongoing notification service and APNs/FCM live-update push payloads.
+  - Trigger updates from existing `acceptOrder`, `reachedPickupLocation`, `verifyOtp`, `reachedCustomerLocation`, and `endTrialPhase` lifecycle hooks.

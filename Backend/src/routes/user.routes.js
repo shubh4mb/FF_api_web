@@ -6,6 +6,7 @@ import { addToCart, getCart, clearCart, updateCartQuantity, deleteCartItem, getC
 import { addToCourierCart, getCourierCart, clearCourierCart, updateCourierCartQuantity, deleteCourierCartItem, getCourierCartCount, selectOfferCourier, deselectOfferCourier } from '../controllers/userControllers/courierCart.controllers.js';
 import { authMiddleware, authMiddlewareOptional } from '../middleware/jwtAuth.js';
 import { getAllOrders, initiateReturn, updateOrderCoupon, getOrderById, createRazorpayOrder, verifyPayment, getPaymentStatus, createFinalPaymentRazorpayOrder, verifyFinalPayment, verifyFinalPaymentCod, cancelOrder, reportUnresponsiveRider, downloadOrderInvoice } from '../controllers/userControllers/order.controllers.js';
+import { getOrderMessages, sendOrderMessage, updateOrderRiderInstructions } from '../controllers/shared/orderChat.controllers.js';
 import { body } from 'express-validator'
 import { createAddress, getAllAddresses, getSingleAddress, updateAddress, deleteAddress } from '../controllers/userControllers/address.controllers.js';
 import {
@@ -717,5 +718,10 @@ router.get('/warehouse/orders/:orderId', authMiddleware, getWarehouseOrderDetail
 // Kids drop waitlist
 router.post('/kids-waitlist', authMiddlewareOptional, subscribeKidsWaitlist);
 router.get('/kids-waitlist/status', authMiddlewareOptional, getKidsWaitlistStatus);
+
+// Order Chat & Rider Delivery Instructions
+router.get('/orders/:orderId/chat', authMiddleware, getOrderMessages);
+router.post('/orders/:orderId/chat', authMiddleware, sendOrderMessage);
+router.put('/orders/:orderId/rider-instructions', authMiddleware, updateOrderRiderInstructions);
 
 export default router;

@@ -5,7 +5,10 @@ import PendingOrder from "../../models/pendingOrders.model.js";
 import { getRiderMeta, setRiderMeta, geoAdd, setHeartbeat } from "../../helperFns/deliveryRiderFns.js";
 import { getIO } from "../../config/socket.js";
 import { emitOrderUpdate } from "../../sockets/order.socket.js";
-import { notifyOrderEvent } from "../../helperFns/notificationHelper.js";
+import { notifyOrderEvent, sendPushNotifications } from "../../helperFns/notificationHelper.js";
+import { haversineDistance } from "../../helperFns/geoHelpers.js";
+import { logAuditEvent } from "../../utils/auditLogger.js";
+import { notifyMerchant } from "../../sockets/merchant.socket.js";
 import { clearRiderTimeout } from "../../helperFns/riderTimeoutHelper.js";
 import { inferZone } from "../../utils/zoneInfer.js";
 import { heartbeatSession, addOrderToSession } from "../../helperFns/onlineSessionHelper.js";
@@ -119,6 +122,12 @@ export const acceptOrder = async (req, res) => {
 
     // Emit real-time update
     emitOrderUpdate(req.io, orderId, order);
+
+    // Notify customer immediately that a rider has been assigned
+    notifyOrderEvent(order, 'RIDER_ASSIGNED', {
+      title: 'Rider Assigned!',
+      body: `${rider.fullName || 'Your delivery partner'} is heading to pick up your order #${String(order._id).slice(-6).toUpperCase()}.`,
+    }).catch(() => {});
 
     return res.status(200).json({
       message: 'Order accepted successfully',
@@ -1358,6 +1367,8 @@ export const reportShopClosed = async (req, res) => {
     const cleanOrderId = normalizeOrderId(req.params.orderId || req.body?.orderId);
     const riderId = req.riderId;
     const note = String(req.body?.note || '').trim();
+    const lat = Number(req.body?.latitude);
+    const lng = Number(req.body?.longitude);
 
     if (!cleanOrderId) {
       return res.status(400).json({ message: 'Valid orderId is required' });
@@ -1371,17 +1382,55 @@ export const reportShopClosed = async (req, res) => {
       return res.status(403).json({ message: 'You are not assigned to this order' });
     }
 
-    const allowedStatuses = ['placed', 'accepted', 'packed', 'en_route_pickup', 'at_pickup'];
+    // 1. Block after packed: store already packed this order, so it cannot be auto-cancelled as closed
+    if (order.orderStatus === 'packed') {
+      return res.status(400).json({
+        message: 'This order was already marked Packed by the store. Please contact Support if pickup fails.',
+      });
+    }
+
+    const allowedStatuses = ['placed', 'accepted', 'en_route_pickup', 'at_pickup'];
     if (!allowedStatuses.includes(order.orderStatus)) {
       return res.status(400).json({
         message: `Cannot report shop closed when order is "${order.orderStatus}"`,
       });
     }
 
+    // 2. Geofence / Arrival Guard: verify rider is within 250m of shop pickupLocation
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ message: 'Current GPS location (latitude, longitude) is required.' });
+    }
+    let distanceMeters = null;
+    const shopCoords = order.pickupLocation?.coordinates;
+    if (Array.isArray(shopCoords) && shopCoords.length >= 2) {
+      const [shopLng, shopLat] = shopCoords;
+      distanceMeters = Math.round(haversineDistance(lat, lng, Number(shopLat), Number(shopLng)) * 1000);
+      if (distanceMeters > 250) {
+        return res.status(403).json({
+          message: `You must be at the store (within 250m) to report it closed. Current distance: ${distanceMeters}m.`,
+        });
+      }
+    }
+
+    // 3. Mandatory Closed-Shutter Photo Evidence
+    if (!req.file) {
+      return res.status(400).json({
+        message: 'A live photo of the closed storefront is required to submit this report.',
+      });
+    }
+    const uploadResult = await uploadToCloudinary(req.file.buffer, 'shop-closed-evidence');
+
     order.orderStatus = 'cancelled';
     order.cancellationReason = note ? `Shop physically closed (${note})` : 'Shop physically closed at pickup';
     order.cancelledBy = 'rider';
     order.cancelledAt = new Date();
+    order.shopClosedEvidence = {
+      url: uploadResult.secure_url,
+      public_id: uploadResult.public_id,
+      reportedAt: new Date(),
+      distanceMeters,
+      riderId,
+    };
     await order.save();
 
     // Release reserved stock on ProductFlat
@@ -1404,7 +1453,7 @@ export const reportShopClosed = async (req, res) => {
     // Free rider for next orders
     await deliveryRiderModel.updateOne(
       { _id: riderId },
-      { $set: { currentOrderId: null, isAvailable: true } }
+      { $set: { currentOrderId: null, isAvailable: true, isBusy: false } }
     ).catch(() => {});
 
     const io = getIO();
@@ -1415,17 +1464,46 @@ export const reportShopClosed = async (req, res) => {
           merchantId: String(order.merchantId),
           isOnline: false,
         });
+        notifyMerchant(io, order.merchantId, 'store_closed_reported', {
+          orderId: cleanOrderId,
+          message: `Rider reported your store closed for Order #${cleanOrderId.slice(-6).toUpperCase()}. Your store was switched Offline.`,
+          photoUrl: uploadResult.secure_url,
+        });
       }
     }
 
+    // 4. Notify Merchant immediately via Push Notification
+    if (order.merchantId) {
+      sendPushNotifications(
+        null,
+        null,
+        'Store Marked Offline (Closed Report)',
+        `A rider reported your store closed for Order #${cleanOrderId.slice(-6).toUpperCase()}. If this was a mistake, toggle Online in Merchant App.`,
+        { type: 'STORE_CLOSED_REPORTED', orderId: cleanOrderId, photoUrl: uploadResult.secure_url },
+        order.merchantId
+      ).catch(() => {});
+    }
+
+    // 5. Notify Customer
     await notifyOrderEvent(order, 'ORDER_CANCELLED', {
       title: 'Store Closed — Order Cancelled',
       body: `Our rider found the store closed for Order #${cleanOrderId.slice(-6).toUpperCase()}. Any online payment will be refunded automatically.`,
     }).catch(() => {});
 
+    // 6. Audit Log for Admin oversight
+    await logAuditEvent({
+      action: 'SHOP_CLOSED_REPORT',
+      message: `Rider reported shop closed for Order #${cleanOrderId.slice(-6).toUpperCase()} (${distanceMeters ?? '?'}m away)`,
+      orderId: cleanOrderId,
+      merchantId: order.merchantId,
+      riderId,
+      metadata: { distanceMeters, photoUrl: uploadResult.secure_url, note },
+    }).catch(() => {});
+
     return res.status(200).json({
       success: true,
-      message: 'Shop closed reported. Customer notified and order cancelled.',
+      message: 'Shop closed reported with photo evidence. Customer & merchant notified.',
+      photoUrl: uploadResult.secure_url,
     });
   } catch (err) {
     console.error('reportShopClosed error:', err);
