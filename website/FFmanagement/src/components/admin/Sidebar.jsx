@@ -8,6 +8,7 @@ function Sidebar({ isOpen, onClose }) {
   // Navigation items definition
   const menuItems = [
     { to: '/admin', label: 'Dashboard', end: true, roles: ['superadmin', 'admin'] },
+    { to: '/admin/analytics', label: 'Analytics', roles: ['superadmin', 'admin'] },
     { to: '/admin/live-orders', label: 'Live Orders', roles: ['superadmin', 'admin'], isLive: true },
     { to: '/admin/finance', label: 'Financial Records', roles: ['superadmin', 'admin'] },
     { to: '/admin/leads', label: 'Sales Leads', roles: ['superadmin', 'sales', 'admin'] },
