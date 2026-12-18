@@ -26,6 +26,11 @@ import {
   deleteEmailTemplate,
   previewEmailTemplate,
 } from '../controllers/adminControllers/emailTemplate.controllers.js';
+import {
+  getCustomerAnalytics,
+  getRiderSlaAnalytics,
+  getProductCategoryReturnAnalytics,
+} from '../controllers/adminControllers/analytics.controllers.js';
 import adminBannerRoutes from './adminBanner.routes.js';
 import adminFinanceRoutes from './adminFinance.routes.js';
 import adminOtaRoutes from './adminOta.routes.js';
@@ -500,6 +505,11 @@ router.put('/email-templates/:id', verifyAdmin, updateEmailTemplate);
 router.post('/email-templates/:id/reset', verifyAdmin, resetEmailTemplate);
 router.delete('/email-templates/:id', verifyAdmin, deleteEmailTemplate);
 router.post('/email-templates/preview', verifyAdmin, previewEmailTemplate);
+
+// Cross-Collection Admin Analytics (Protected)
+router.get('/analytics/customers', verifyAdmin, getCustomerAnalytics);
+router.get('/analytics/riders', verifyAdmin, getRiderSlaAnalytics);
+router.get('/analytics/returns', verifyAdmin, getProductCategoryReturnAnalytics);
 
 export default router;
 
